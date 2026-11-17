@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-11-13T15:21:35.435745+00:00",
+  "updated_at": "2026-11-17T04:12:06.139306+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -410,8 +410,8 @@
     {
       "id": "motion-system",
       "title": "Motion 系統重構",
-      "status": "planned",
-      "summary": "Tween 目標 1：接入 [DotNet Core 交付](/?scope=dotnet&pin=core-motion-contracts)，驗證 Unity 實際載入後實作 DOTween runner 並重播共享案例，供 [Motion 核對](/?scope=motion&pin=motion-tween-shell)。既有組件遷移另列；舊計畫已收斂為 Unity 接入與遷移責任。",
+      "status": "in_progress",
+      "summary": "Core Tween 已在 Unity 6000.6 驗證公開入口與 TweenFade，獨立驗收由接入清單追蹤。KFC 已用 Simple.unity 驗證逐格播放。正式場景與 Prefab 替換及 DOTween runner 共享案例重播分別追蹤。 [逐格驗證紀錄](/document/?scope=unity-extension&path=Documentation%2FTween-Unity-Validation.md#kfc-逐格播放樣本)",
       "pending_items": [
         {
           "id": "item-motion-system-todo-1",
@@ -496,16 +496,52 @@
           ]
         },
         {
-          "id": "item-motion-system-todo-4",
-          "title": "規劃 MotionBehaviour 與既有組件遷移（獨立於 Tween 目標 1）",
-          "priority": 4,
+          "title": "替換 KFC 的 DOSpriteAnimation，依[遷移計畫](/document/?scope=unity-extension&path=Documentation%2FTweenBehaviour-Migration-Plan.md#kfc-消費端與驗收條件)驗收 Loading、齒輪按鈕與正式場景",
+          "priority": 1,
           "waits_for": [
             {
-              "scope_id": "unity-extension",
-              "task_id": "motion-system",
-              "item_id": "item-motion-system-todo-3"
+              "task_id": "secondary-motion",
+              "item_id": "bone-chain-motion-package-dependency",
+              "scope_id": "combat-aesthetic"
             }
           ],
+          "status": "planned",
+          "id": "kfc-sprite-frame-replacement",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "codex",
+              "at": "2026-11-17T04:12:06.139306+00:00",
+              "session": "整理 Unity Tween 與 KFC 逐格驗證"
+            }
+          ]
+        }
+      ],
+      "completed_items": [
+        {
+          "title": "驗證 KFC Simple.unity 的共用影格計算、材質與 Sprite 播放（953c149） [逐格驗證紀錄](/document/?scope=unity-extension&path=Documentation%2FTween-Unity-Validation.md#kfc-逐格播放樣本)",
+          "priority": 1,
+          "status": "done",
+          "id": "kfc-sprite-frame-sample",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "codex",
+              "at": "2026-11-17T04:12:06.139306+00:00",
+              "session": "整理 Unity Tween 與 KFC 逐格驗證"
+            },
+            {
+              "event": "done",
+              "actor": "codex",
+              "at": "2026-11-17T04:12:06.140Z",
+              "session": "整理 Unity Tween 與 KFC 逐格驗證"
+            }
+          ]
+        },
+        {
+          "id": "item-motion-system-todo-4",
+          "title": "制定 TweenBehaviour 與既有組件的[遷移計畫](/document/?scope=unity-extension&path=Documentation%2FTweenBehaviour-Migration-Plan.md#kfc-消費端與驗收條件)（0229182）",
+          "priority": 4,
           "activity": [
             {
               "event": "updated",
@@ -513,11 +549,16 @@
               "at": "2026-10-23T14:26:34.976409+00:00",
               "session": "Tween 跨專案工作安排",
               "session_id": "f62c91dd-fddb-4a19-8799-5bb541945dfc"
+            },
+            {
+              "event": "done",
+              "actor": "codex",
+              "at": "2026-11-17T04:12:06.139306+00:00",
+              "session": "整理 Unity Tween 與 KFC 逐格驗證"
             }
-          ]
-        }
-      ],
-      "completed_items": [
+          ],
+          "status": "done"
+        },
         {
           "id": "item-motion-system-todo-2",
           "title": "收斂 Motion_System_Refactor：移除已取代的殼規範，保留組件遷移素材與 Core 接入／DOTween 驗收路由",

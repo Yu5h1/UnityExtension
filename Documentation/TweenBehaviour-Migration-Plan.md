@@ -62,6 +62,8 @@ KFC 與 BonghuoVR 都以 `file:` 指向同一個 DOTweenExtension 來源。KFC �
 
 ## Sprite 逐格播放遷移
 
+2026-11-17 的 KFC `Simple.unity` 樣本使用 `SpriteFramePlayer` 與共用影格計算，驗證條件、結果與套件配置收錄於 [Unity 驗證紀錄](Tween-Unity-Validation.md#kfc-逐格播放樣本)。正式場景與 Prefab 的替換依本節條件驗收。
+
 貼圖 driver 已從 Animation 移到 `common`，由 `MaterialController` 每幀驅動。`TextureSequenceDriver` 逐格更換整張材質貼圖，BonghuoVR 的捕魚測試場景有五張貼圖、12 FPS 的案例。`TextureSheetDriver` 逐格更新材質 UV，`Sulfuric Fire Line` 有 5×5、25 FPS 的案例。兩個 driver 共用 `FrameStepResolver` 計算影格。KFC 的 `DOSpriteAnimation` 直接指定 `Image.sprite` 或 `SpriteRenderer.sprite`。 [材質整合紀錄](../.agents/plans/Component_Convergence.md) · [現行 Sprite 元件](../Packages/Plugins/DOTween/Runtime/Component/DOSpriteAnimation.cs)
 
 遷移前用同一組 KFC 素材比較兩種做法。

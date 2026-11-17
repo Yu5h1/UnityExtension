@@ -24,7 +24,7 @@ Core 框架由 [DotNet 卡片](http://127.0.0.1:8001/?scope=dotnet&pin=core-moti
 |---|---|
 | Core 接入 | [接入清單](../../checklists/item-motion-system-todo-1.checklist)：核對 linked sources、建置 DLL、實際載入路徑與公開入口 smoke test |
 | DOTween 適配及重播 | [實作清單](../../checklists/item-motion-system-todo-3.checklist)：真實引擎執行共享案例，核對寫入、狀態與事件順序 |
-| 驗收紀錄 | 由實作輪次建立 `Packages/Plugins/DOTween/Documentation/Motion/Tween.md`，持有版本、提交、DLL 雜湊、接入與重播歷史證據；逐項結果路由到清單 |
+| 驗收紀錄 | [Unity Core 接入與樣本證據](../../Documentation/Tween-Unity-Validation.md) 記錄版本、提交、DLL 雜湊與宿主結果。DOTween runner 的實測由其實作輪次另行記錄。 |
 | 雙端目標核對 | [Motion 卡片](http://127.0.0.1:8001/?scope=motion&pin=motion-tween-shell) 核對兩端證據；Unity 不代替 Motion 宣告目標完成 |
 
 Tween 接入不等待 Throw／Scatter 的整包交付。共享案例採可控制的時鐘；scaled／unscaled、宿主生命週期及未跑平台依來源規格明列限制。目標 1 不要求十一組件遷移、PrimeTween 或 loops，也不以本輪完成關閉整份 UNITYEXTENSION-DOTNET-1。
