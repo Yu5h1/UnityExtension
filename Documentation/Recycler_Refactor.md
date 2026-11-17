@@ -2,8 +2,7 @@
 
 > Task ID: recycler-refactor
 
-> 本文件定義 Recycler 的架構與驗收；目前進度、授權範圍及驗證限制見 [handoff](../handoff.md)。
-> 現行 Core API 以 Phase 1.2 為基線；後續優先序與驗收以「後續實作與驗收」為準。歷史版本盤點與早期提案保留作為遷移依據，不代表所有提案都要實作。
+> 本文件定義 Recycler 的架構與驗收。接續入口見 [handoff](../handoff.md)，執行狀態見 [Recycler 任務卡](../report.json)。Phase 1.2 與更早提案供理解設計和遷移背景，現行驗收以下列範圍為準。
 
 ## 系統關係
 
@@ -32,19 +31,25 @@ Pool 是跨平台的資源重用概念。Core 保留一致的借還契約；平�
 
 ## 後續實作與驗收
 
-依 A → B → C → D 推進。Core 的正確性與量測不等待最小注入方案；保留 IRecyclable 介面作為本輪基線，常用 callback 組合等便利層等 Unity 實例證明需求後再決定。
+### 已通過的驗收範圍
+
+| 驗收範圍 | 已有證據 |
+|---|---|
+| 共用借還、參照身分與固定待命上限 | [Pattern Recycler 1.0.0](../../../Pattern/Documentation/ModuleSpec/Recycler.md) 的固定上限案例，Web 與 .NET 各 8/8。.NET 另驗證值雜湊改變後仍可歸還，以及最舊借出順序。見 [Web 基線](../../../Web/Documentation/Pattern/Recycler.md) 與 [.NET 驗收](../../../DotNet/Documentation/Pattern/Recycler.md)。 |
+| Unity Core 與 prefab | V1 已移除。重建後在 Unity 6000.6.0f1 的 Yu5h1LibTest 通過 7 項 Editor 檢查，涵蓋組件來源、prefab 借還、啟停、重用、固定待命上限與參照身分。見 [Unity Core 驗收](Pattern/Recycler.md#2026-11-12-移除-v1-後重跑)。 |
+| Unity ScrollView 採用 | 2026-11-13 的定向驗收為 EditMode 40/40、PlayMode 2/2。每個方向捲三圈後，已建立物件數維持垂直 8 個、水平 10 個。見 [ScrollView 驗收](../Packages/UI/Documentation/Yu5h1Lib.UX/ScrollView.md#yu5h1libtest-驗收展示)。 |
+
+優先補驗 ScrollView 的保留量。Core 正確性與配置改善完成後，用既有 Unity 案例重跑回歸，再驗證 Player 與剩餘的舊呼叫端。保留 `IRecyclable` 介面，等消費端有具體需求再評估便利層。
 
 ### A — Core 正確性
 
 | 驗收 ID | 工作與通過條件 |
 |---|---|
-| CORE-01 | 追蹤以實例身分為準。兩個 Equals 相等但不同的物件可同時借出、獨立歸還；借出後變更其值雜湊也不會失去追蹤。 |
-| CORE-02 | 驗證 Get／Return／Discard 的回呼順序及次數；重複歸還、跨 pool 歸還不會重複停放或丟棄。 |
-| CORE-03 | 驗證 Capacity 只通知而不拒絕建立、TryPeekOldest 順序、MaxAvailable 超額丟棄、Prewarm 與 Clear 的邊界；Clear 不影響借出中的物件。 |
-| CORE-04 | 驗證 type/source 查找、lazy build、未註冊與型別不匹配路徑；Reset 清除註冊與 builder 的語意須與資源釋放責任分開。 |
-| CORE-05 | 測試 factory 與回呼拋例外、回呼重入、factory 回傳 null 或同一活躍實例；先明訂各路徑的失敗及恢復語意，再確認追蹤不損壞、資源不會無聲遺失。 |
-
-現有 activeNodes 使用一般 Dictionary<object, …>；CORE-01 要求 reference identity，但不在計畫中預先綁定具體 comparer 寫法。值型別的裝箱與身分不適用此路徑，若要新增泛型限制或改動公開契約，先盤點相容性。
+| CORE-01 | 上方紀錄涵蓋參照型別的實例身分。若保留值型別支援，兩個相同值同時借出時要各計一筆，兩次歸還後借出數為零，且查無最舊借出項。 |
+| CORE-02 | 驗證取得、釋放及永久丟棄回呼的順序與次數。採用提前收回的呼叫端須證明舊回呼已取消，或舊借用的延遲歸還會被拒絕。同一實例重借後，舊回呼不得結束新借用。 |
+| CORE-03 | 驗證容量超額通知、預熱與清空的邊界。清空應釋放閒置物件並保留借出中的物件。固定上限下的歸還結果見既有 Pattern 案例，調低上限見保留量驗收（PERF-04）。 |
+| CORE-04 | 以使用註冊表的呼叫端驗證 type/source 查找、延遲建立與查找失敗，並確認 Reset 和資源釋放各自的責任。 |
+| CORE-05 | 確認工廠或回呼拋出例外、回呼重入、工廠回傳空值或已借出實例時的恢復語意。驗收要證明借出追蹤仍一致，且資源有明確的處置方式。 |
 
 ### B — 配置、保留量與效能
 
@@ -52,33 +57,35 @@ Pool 是跨平台的資源重用概念。Core 保留一致的借還契約；平�
 
 | 驗收 ID | 工作與通過條件 |
 |---|---|
-| PERF-01 | 以無配置的 factory／回呼、固定借出峰值，預熱 JIT、容器及追蹤容量後，重複借還；Core 自身穩態每輪新增託管配置為 0 bytes。冷啟動、擴容與使用者回呼另外列出。 |
+| PERF-01 | 用參照型別、無配置的工廠與回呼、固定借出峰值，在預熱 JIT、容器及追蹤容量後反覆借還。Core 自身穩態每輪新增託管配置為 0 bytes。冷啟動、擴容與呼叫端回呼單獨量測。 |
 | PERF-02 | 比較直接 new、現有 Recycler 基準、改善後 Recycler，以及適用的平台 Pool。分別涵蓋廉價小物件、昂貴初始化物件與大型 buffer；不預設 Recycler 必須在每種情境勝出。 |
 | PERF-03 | 記錄 runtime／backend、Release 設定、物件大小、併發借出峰值、迭代數、配置量、GC 次數、延遲分布及閒置保留記憶體。數據用於決定採用範圍，不填入未量測的改善百分比。 |
-| PERF-04 | 驗證尖峰後以有限 MaxAvailable 控制保留量及 Clear／onDiscard 釋放行為；同時決定調低上限與 Prewarm 超過上限的語意，不把邏輯數量下降直接等同 OS working set 立即下降。 |
+| PERF-04 | 明定 `MaxAvailable` 調低時已閒置物件的處理時機。用 [ScrollView](../Packages/UI/Runtime/Module/Viewing/ScrollView.cs) 將同一個清單從有資料縮到零筆，驗證上限降到零後，超額閒置實例在約定時機釋放，其他借出中的實例仍有效。另覆蓋預熱高於上限及尖峰後清空，分別觀察物件數與資源釋放。 |
+
+Core 定向重現中，已閒置 3 個實例時把上限調為 0，閒置數仍為 3。ScrollView 會隨視窗尺寸與項目數更新上限，既有循環測試證明反覆捲動會重用實例，清單縮小則由上述案例驗收。
 
 ### C — Unity 接合
 
-沿用既有 IRecycler<T> 接縫完成 UnityObjectPoolAdapter、建立／銷毀 helper 與 reset/bootstrap。用一個 prefab 重用案例及一個現有 MeshPool backend 案例驗證邊界，不擴張成通用資源框架。
+沿用既有 `IRecycler<T>` 接縫。以已驗收的 Core prefab 與 ScrollView 做回歸基線，透過 V2 MeshPool 呼叫端驗證 `UnityObjectPoolAdapter`，並補驗 Unity 宿主的註冊初始化與重置。
 
-- UNITY-01：借出、啟用、歸還、停用與最終 Destroy 順序符合宿主語意，狀態重設不留到下一個使用者。
+- UNITY-01：補驗 prefab 重借時的狀態重設及永久銷毀順序，確保下一位借用者取得可用物件。
 - UNITY-02：Play Mode 的 domain reload 開／關均無跨輪殘留註冊；場景卸載、外部 Destroy 與仍在借出的物件有明確處理。
 - UNITY-03：adapter 如無法提供完整計數或清空語意，明列不支援能力，不以虛構數值滿足介面。
 - UNITY-04：Editor 功能驗證與 Player／IL2CPP 分開記錄；runtime 反射 Build 的 AOT／裁剪相容性需目標 build 證據，尚未執行時保留未驗證狀態。
 
 ### D — 舊系統遷移
 
-先盤點 V1／V2／V3 呼叫端及固定大小 SpawnPool 的耗盡行為，再逐個案例遷移。Growable Recycler 的 Get 語意不得直接覆蓋固定場景池的 TryGet 失敗語意。
+以 V1 移除後的驗收為基線，盤點其餘實際消費端的原始碼、場景與 prefab，再遷移 V2 與 V3 呼叫端。固定場景池耗盡時應繼續回報失敗，維持預置物件數。
 
-- MIG-01：prefab、Mesh 與預置場景物件各有前後行為對照，包含耗盡、回收與場景結束。
+- MIG-01：Mesh 與預置場景物件各有前後行為對照，涵蓋耗盡、回收與場景結束。固定場景池另驗證消費端現有的停用後重用路徑，避免顯式歸還介面改變既有行為。
 - MIG-02：決定 shim／deprecation 範圍後才替換呼叫端；確認無使用者後再移除舊實作。
 - MIG-03：Core 測試通過、平台案例通過與消費端驗收分別記錄，不能用 build 成功代替整體完成。
 
 ## 後續決策
 
-- Core 例外／重入與非法 factory 結果的恢復語意，以及 Prewarm／調低 MaxAvailable 的上限行為，在 A／B 實作前收斂。
-- 最小注入與預設 callback 組合保留為 Unity 便利層議題；不阻擋 A／B，也未決定將 IRecyclable 改成 class。
-- 自動回收 trigger、Inspector、Edit mode、shim 與來源載入策略在對應 Unity／遷移案例前決定；歷史議題列表需依 Phase 1.2 已定設計判讀，不重新開啟已取消的 Exhaustion enum 或 Core 內建 eviction 政策。
+- 調低待命上限時立即裁減、由消費端顯式裁減，或留至後續操作，依現有 ScrollView 所需的釋放時機及相容性決定。
+- 依實際呼叫端確認值型別支援範圍，以及是否採用提前收回。採用提前收回前須確定延遲歸還的處理方式。
+- Core 工廠與回呼的失敗恢復，以及 V2／V3 的相容和遷移方式，依對應驗收案例確認。
 
 ---
 
@@ -585,7 +592,7 @@ Core 只給**機制**,使用者注**政策**:
 
 | 機制(Core) | 政策(使用者) |
 |------------|--------------|
-| `Capacity`(預設 ∞):Get 後 `CountActive > Capacity` → 呼叫 `onCapacityExceeded`,**但 Get 仍成功**、不 enforce、不 evict | `onCapacityExceeded` 內決定怎麼辦:`r.TryPeekOldest(out var o); r.Return(o);`(叫回重用)/ `Discard`(銷毀)/ 自訂 / 不處理(任其成長) |
+| `Capacity`(預設 ∞):Get 後 `CountActive > Capacity` → 呼叫 `onCapacityExceeded`,**但 Get 仍成功**、不 enforce、不 evict | 呼叫端可維持成長或採用自訂收回策略。啟用收回前須先符合延遲歸還驗收（CORE-02）。 |
 | `TryPeekOldest`(看最舊不移除)/ `Return`(叫回 park)/ `Discard`(銷毀移除) 三原語 | 用這些原語組合出叫回邏輯 |
 | `MaxAvailable`(預設 ∞):Return 時待命滿 → `onDiscard` 銷毀多的 | 設多少 = 用完一波願意留幾個待命(常態並存數附近) |
 
@@ -652,11 +659,9 @@ public class Recycler<T> : Recycler, IRecycler<T>
 // gameplay(子彈):不設 Capacity → 永遠成長,公平
 Recycler.Register(new Recycler<Bullet>(prefab, () => Instantiate(prefab), Object.Destroy));
 
-// cosmetic(彈孔):設 Capacity,使用者注入叫回政策
-var pool = new Recycler<Decal>(prefab, () => Instantiate(prefab), Object.Destroy) { Capacity = 50 };
-pool.onCapacityExceeded = r => { if (r.TryPeekOldest(out var o)) r.Return(o); };  // 叫回最舊重用
-Recycler.Register(pool);
 ```
+
+彈孔等短效用途可透過容量通知接入收回策略，採用前先通過延遲歸還驗收（CORE-02）。
 
 ### 與 1.1 的 API 差異
 
@@ -680,12 +685,6 @@ Recycler.Register(pool);
 - `Recycler.cs` ✅(facade + object pool,如上)
 - `Recycler{T}.cs` ✅(typed 包裝)
 - 已刪:`IRecyclerSource.cs` / `IRecyclerRegistry.cs`
-
-### 早期後續安排（由後續實作與驗收取代）
-
-- **`IRecyclable` 太弱 + 最小注入問題**:目前 callback 行為(factory / onDiscard / onCapacityExceeded / IRecyclable.OnAcquired/OnReleased)全靠使用者注入。思考:庫怎麼讓使用者注入**最少**?`IRecyclable` 是否改成 **class**(讓使用者注入 Recyclable 行為,或提供預設實作),減少每個物件都要手動接 callback?— 見議題 13
-- Core unit test(純 .NET 驗 lazy build / Capacity 通知 / onDiscard / TryPeekOldest / Return-Discard)
-- 現行順序以「後續實作與驗收」A → B → C → D 為準；上列最小注入討論不阻擋 Core 驗證。
 
 ---
 
@@ -724,26 +723,4 @@ Recycler.Register(pool);
 
 已刪 `IRecyclerSource.cs` / `IRecyclerRegistry.cs`。無 `TypeRecycler.cs` / `StandardRecycler.cs` / `PrefabRecycler.cs` — TypeRecycler 由 `TryBuild` lazy 處理;Prefab pool 直接 `new Recycler<T>(prefab, () => Instantiate(prefab), Destroy)` 在 callsite 寫。
 
-**Unity 端** — Phase 1.5（Core 落地後）：
-
-- `UnityObjectPoolAdapter<T>` — 包 `UnityEngine.Pool.IObjectPool<T>`，放 `Packages\common\Runtime\Recycling\`
-- `Recyclable : MonoBehaviour, IRecyclable` — opt-in 元件
-- `RecyclerEx` static helpers — e.g. `ForPrefab<T>(T prefab) => new Recycler<T>(prefab, () => Object.Instantiate(prefab), Object.Destroy)`
-- `[RuntimeInitializeOnLoadMethod]` 內呼叫 `Recycler.Reset()` + 設定 `Recycler.TryBuild`（Unity-aware 預設 builder：對 Component 子類用 `new GameObject().AddComponent(type)` + 對應 destroy）
-
-**Phase 2 才碰**：
-- 議題 5（Eviction policy 抽象 — `IEvictionPolicy`）
-- 議題 6（Auto-recycle trigger — Time / ParticleEnded / Disabled）
-- 議題 9（Inspector / SerializedField 整合）
-- 議題 10（V2 callsite migration shim — 是否提供 `[Obsolete]` alias）
-- 議題 12（Edit mode 支援）
-
-**Migration 順序**（Core + Unity 1.5 落地後）：
-1. Core 4 檔在 `Yu5h1Lib` 庫內落地、跑 unit test（純 .NET 環境驗證 lazy build + onDiscard + IRecyclable callback）
-2. Unity 層 Phase 1.5 三件落地，註冊 Unity 版 trybuild
-3. 把 V2 `MeshPool` 換成 `UnityObjectPoolAdapter<Mesh>` 註冊（最小破壞性 callsite 取代）
-4. 改 `PoolManager.Spawn/Despawn` callsite → `Recycler.TryGet/Return` 或 Unity 層 `Spawn` extension（議題 10：是否留 `[Obsolete]` shim 拍板）
-5. V2 `ComponentPool` / `PoolManager` / `PoolElementHandler` deprecate
-6. V1 `Recycler.cs` / `Recyclable*.cs` 同名檔刪除（plan 開頭已決：奪名無相容包袱）
-
-完成後將「Recycler 統一 API + V2/V3 整併」寫進 `.Claude` memory，未來專案直接引用 `Yu5h1Lib.Recycling`。
+現行 Unity 採用範圍與遷移條件見 [後續實作與驗收](#後續實作與驗收)。

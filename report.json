@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-11-17T04:12:06.139306+00:00",
+  "updated_at": "2026-11-17T04:26:29.615956+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -326,12 +326,84 @@
       "id": "recycler-refactor",
       "title": "Recycler／Pool 系列統合",
       "status": "in_progress",
-      "summary": "Core Recycler 四檔已落地，尚未完成正確性與效能驗收。後續依 Core 正確性、穩態配置與保留量、Unity 接合、舊 Pool 遷移推進；最小注入討論不阻擋 Core 驗證。",
+      "summary": "Pattern Recycler 1.0.0 已在 Web 與 .NET 驗收。Unity V1 已移除，Prefab 與 ScrollView 已有 Editor 實測證據。接續補驗動態保留量、Core 配置與生命週期、Unity Player／IL2CPP 及 V2／V3 遷移。",
       "completed_items": [
         {
+          "id": "unity-scroll-view-baseline",
+          "title": "Unity ScrollView 採用 Recycler，EditMode 40/40、PlayMode 2/2，兩軸循環重用實例（49ce026）",
+          "status": "done",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            },
+            {
+              "event": "done",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.617Z",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            }
+          ]
+        },
+        {
+          "id": "unity-core-prefab-baseline",
+          "title": "移除 Unity V1，重建 Core 後通過 7/7 項 prefab 與 Editor 檢查（1ab9009、6222823）",
+          "status": "done",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            },
+            {
+              "event": "done",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.616Z",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            }
+          ]
+        },
+        {
+          "id": "pattern-1-baseline",
+          "title": "Pattern Recycler 1.0.0 共用案例 Web、.NET 各 8/8，含參照身分與固定待命上限（1380696、8c3871b）",
+          "status": "done",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            },
+            {
+              "event": "done",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            }
+          ]
+        },
+        {
           "id": "item-recycler-refactor-done-1",
-          "title": "IRecyclable、IRecycler、Recycler 與 Recycler<T> 基礎實作已落地（行為與效能尚待驗收）",
-          "priority": 4
+          "title": "完成 Recycler 四個 Core 型別的基礎實作（5ba19b7）",
+          "priority": 4,
+          "activity": [
+            {
+              "event": "updated",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            }
+          ]
         },
         {
           "id": "item-recycler-refactor-done-2",
@@ -341,31 +413,91 @@
       ],
       "pending_items": [
         {
-          "id": "item-recycler-refactor-todo-1",
-          "title": "A：補 Core 實例身分、借還生命週期、容量、查找與例外／重入驗證（CORE-01～05）",
-          "priority": 4
+          "id": "item-recycler-refactor-todo-5",
+          "title": "驗收 ScrollView 清單縮至零筆時的閒置保留量，以及 Core 穩態借還配置",
+          "priority": 4,
+          "activity": [
+            {
+              "event": "updated",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            },
+            {
+              "event": "updated",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            }
+          ]
         },
         {
-          "id": "item-recycler-refactor-todo-5",
-          "title": "B：建立效能基準、消除穩態借還配置並驗證閒置保留量（PERF-01～04）",
-          "priority": 4
+          "id": "item-recycler-refactor-todo-1",
+          "title": "驗證 Core 回呼失敗與重入、清空及註冊生命週期，釐清值型別與提前回收的適用範圍",
+          "priority": 4,
+          "activity": [
+            {
+              "event": "updated",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            }
+          ]
         },
         {
           "id": "item-recycler-refactor-todo-3",
-          "title": "C：完成 Unity adapter、宿主生命週期、Play Mode reset 與獨立 AOT 驗證（UNITY-01～04）",
-          "priority": 4
+          "title": "驗證 Unity 場景與 Play Mode 生命週期，以及目標 Player／IL2CPP 相容性",
+          "priority": 4,
+          "activity": [
+            {
+              "event": "updated",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            }
+          ]
         },
         {
           "id": "item-recycler-refactor-todo-4",
-          "title": "D：驗證 V1／V2／V3 遷移，保留固定場景池耗盡語意，確認呼叫端後再淘汰舊實作（MIG-01～03）",
-          "priority": 4
+          "title": "驗收 V2 MeshPool 與 V3 固定場景池的消費端遷移、耗盡和場景結束行為",
+          "priority": 4,
+          "activity": [
+            {
+              "event": "updated",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.615956+00:00",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115"
+            }
+          ]
         },
         {
           "id": "item-recycler-refactor-todo-2",
           "title": "依 Unity 案例討論 IRecyclable 最小注入與預設行為，不阻擋 A／B",
-          "priority": 4
+          "priority": 4,
+          "status": "discontinued",
+          "retirement": {
+            "reason": "本輪以重大驗收為範圍。保留 IRecyclable 介面，便利層待實際消費端提出需求再規劃。"
+          },
+          "activity": [
+            {
+              "event": "updated",
+              "actor": "codex",
+              "at": "2026-11-17T04:26:29.618Z",
+              "session": "了解 Core pool 與 .NET GC",
+              "session_id": "01a1343a-fecd-7ac1-85dd-793bae7be115",
+              "note": "status:discontinued"
+            }
+          ]
         }
-      ]
+      ],
+      "goal_ref": {
+        "document": "Documentation/Recycler_Refactor.md#目標"
+      }
     },
     {
       "id": "data-architecture",
