@@ -75,7 +75,6 @@ namespace Yu5h1Lib.UI
         private Timer timer = new Timer();
         [SerializeField]
         private bool useUnscaledTime = true;
-        private Timer.Wait<Timer> waiter;
 
         [SerializeField]
         private UnityEvent _PerformBegin;
@@ -119,7 +118,6 @@ namespace Yu5h1Lib.UI
         protected virtual void Start()
         {
             timer.duration = Speed;
-            waiter = timer.Waiting();
         }
         private void OnEnable()
         {
@@ -204,7 +202,7 @@ namespace Yu5h1Lib.UI
                                 timer.duration = Speed;
 
                             timer.Start();
-                            yield return waiter;
+                            yield return timer.Waiting();
                         }
                     break;
                 case Style.Fade:
