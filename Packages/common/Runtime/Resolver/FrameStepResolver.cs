@@ -1,3 +1,5 @@
+// Selects a looping frame from a frame count, a frame rate, and elapsed seconds.
+using System;
 using UnityEngine;
 
 namespace Yu5h1Lib
@@ -9,8 +11,7 @@ namespace Yu5h1Lib
     /// drivers that first needed it.</para>
     /// <para>Knows only its rate and the frame count it is handed. Anything about what a frame means —
     /// a sheet cell, a texture in a list — belongs to the caller that owns that concept.</para>
-    /// <para>Holds no position: the index is derived from <see cref="Time.time"/>, so every owner sharing
-    /// one asset reports the same frame at the same moment. Duplicate the owning asset for independent timing.</para>
+    /// <para>Holds no playback position. Callers supply elapsed time to share or separate their timelines.</para>
     /// </summary>
     [System.Serializable]
     public class FrameStepResolver
@@ -18,8 +19,18 @@ namespace Yu5h1Lib
         [Tooltip("Frames per second for the time-driven frame index.")]
         [SerializeField, Min(0f)] private float fps = 12f;
 
-        /// <summary>Frame index within <c>[0, frameCount)</c>, or <c>0</c> when there is nothing to step through.</summary>
+        /// <summary>Resolves a frame on Unity's shared scaled clock.</summary>
         public int Resolve(int frameCount)
-            => frameCount <= 0 ? 0 : (int)(Time.time * fps) % frameCount;
+            => Resolve(frameCount, Timer.Scaled.time);
+
+        /// <summary>Returns the looping index for elapsed seconds, or zero for unusable timing or frame count.</summary>
+        public int Resolve(int frameCount, double elapsedSeconds)
+        {
+            if (frameCount <= 0 || !(elapsedSeconds > 0d) || !(fps > 0f))
+                return 0;
+
+            var frame = Math.Floor(elapsedSeconds * fps);
+            return double.IsInfinity(frame) ? 0 : (int)(frame % frameCount);
+        }
     }
 }

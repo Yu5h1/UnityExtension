@@ -11,7 +11,7 @@ namespace Yu5h1Lib
     /// <para>Use <see cref="TextureSequenceDriver"/> when the frames are separate textures rather than
     /// cells of one, and <see cref="TextureScrollDriver"/> when the motion should be continuous.</para>
     /// </summary>
-    public class TextureSheetDriver : MaterialDriver
+    public class TextureSheetDriver : MaterialDriver, IMaterialFrameDriver
     {
         [Tooltip("Number of columns in the sprite sheet grid.")]
         [SerializeField, Min(1)] private int columns = 5;
@@ -22,13 +22,16 @@ namespace Yu5h1Lib
         [SerializeField] private FrameStepResolver frameStep = new FrameStepResolver();
 
         public override void Drive(IReadOnlyList<Material> materials)
+            => SetFrame(frameStep.Resolve(columns * rows, Timer.Scaled.time), materials);
+
+        /// <summary>Selects the UV cell for the supplied frame, counting from the top left.</summary>
+        public void SetFrame(int index, IReadOnlyList<Material> materials)
         {
-            if (materials == null)
+            if (materials == null || columns <= 0 || rows <= 0 || index < 0 || index >= columns * rows)
                 return;
 
-            int frame = frameStep.Resolve(columns * rows);
             var scale = new Vector2(1f / columns, 1f / rows);
-            var offset = new Vector2(frame % columns * scale.x, 1f - (frame / columns + 1) * scale.y);
+            var offset = new Vector2(index % columns * scale.x, 1f - (index / columns + 1) * scale.y);
 
             for (int i = 0; i < materials.Count; i++)
             {

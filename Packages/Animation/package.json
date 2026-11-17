@@ -6,7 +6,8 @@
   "unityRelease": "9f1",
   "description": "Animation solution from Yu5h1",
   "dependencies": {
-    "com.yu5h1.common": "1.0.0"
+    "com.yu5h1.common": "1.0.0",
+    "com.unity.ugui": "2.0.0"
   },
   "author": {
     "name": "Yu5h1",

@@ -8,7 +8,7 @@ namespace Yu5h1Lib
     /// Every material receives the same texture.
     /// <para>Use <see cref="TextureSheetDriver"/> when the frames are cells of a single sheet instead.</para>
     /// </summary>
-    public class TextureSequenceDriver : MaterialDriver
+    public class TextureSequenceDriver : MaterialDriver, IMaterialFrameDriver
     {
         [Tooltip("Textures to cycle through. Order is the animation sequence; loops back to the first after the last.")]
         [SerializeField] private Texture[] textures;
@@ -16,11 +16,15 @@ namespace Yu5h1Lib
         [SerializeField] private FrameStepResolver frameStep = new FrameStepResolver();
 
         public override void Drive(IReadOnlyList<Material> materials)
+            => SetFrame(frameStep.Resolve(textures?.Length ?? 0, Timer.Scaled.time), materials);
+
+        /// <summary>Writes the selected texture to the supplied materials.</summary>
+        public void SetFrame(int index, IReadOnlyList<Material> materials)
         {
-            if (materials == null || textures == null || textures.Length == 0)
+            if (materials == null || textures == null || index < 0 || index >= textures.Length)
                 return;
 
-            var texture = textures[frameStep.Resolve(textures.Length)];
+            var texture = textures[index];
             if (texture == null)
                 return;
 

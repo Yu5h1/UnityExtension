@@ -96,6 +96,13 @@ namespace Yu5h1Lib
         /// <summary>Swap the active driver at runtime.</summary>
         public void SetDriver(MaterialDriver value) => driver = value;
 
+        /// <summary>Displays a frame through the active frame driver without changing automatic playback.</summary>
+        public void SetFrame(int index)
+        {
+            if (driver != null && driver is IMaterialFrameDriver frameDriver)
+                frameDriver.SetFrame(index, this);
+        }
+
         public void SetFloat(string propertyName, float value)
         {
             int id = Shader.PropertyToID(propertyName);
