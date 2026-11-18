@@ -38,6 +38,22 @@ Unity 執行時已有 Input System，部分操作仍直接讀固定鍵位，例�
 
 Web 與 Unity 對齊指令 ID、作用域、衝突與鎖定語意。Web 鍵碼與 Unity 控制路徑的轉換，以及鍵位檔互匯，留待有實際需求時定義。 [ShortcutEditor UX 規格](../../../UX/Documentation/ModuleSpec/Modules/ShortcutEditor.md)
 
+## API 草稿約定
+
+第一版以鍵盤單鍵為範圍。共用型別使用根命名空間 `Yu5h1Lib`，由 `ShortcutService` 對外提供登錄、查詢、作用域、綁定編輯與變更通知。`IShortcutBinding` 將實際輸入接到服務，`InputSystemShortcutBinding` 使用宿主持有的一個停用中、只有一個簡單綁定的 Button action。宿主將 action 的啟用與改鍵交給服務管理，並在服務釋放後自行釋放 action。 [共用 API](../Packages/common/Runtime/Input/ShortcutService.cs)、[Input System 接合](../Packages/InputSystem/Runtime/Backend/InputSystemShortcutBinding.cs)
+
+- `ActiveScope` 選擇一個具名作用域，省略作用域的指令為全域指令。全域與具名作用域重疊時，同鍵視為衝突。不同具名作用域可以共用同鍵。
+- `SetOverride(id, path)` 套用鍵位，空字串解除綁定，`null` 還原預設。衝突、鎖定或無效路徑會回傳結果並保留原綁定。
+- `StartRecording` 暫停服務內的快捷鍵派送。錄製結果經衝突檢查後套用，`CancelRecording` 取消錄製。Esc 也可以成為錄製結果。
+- 切換作用域、移除正在錄製的指令或釋放服務時，會清理錄製，並以 `ShortcutEditResult.Cancelled` 通知呼叫者。
+- 宿主以穩定指令 ID 保存 `OverridePath`，重新登錄時透過 `initialOverridePath` 載入，使衝突檢查直接使用還原後的鍵位。UI 透過 `Changed` 重新讀取同一份狀態。
+
+對應定向驗證入口為 `Yu5h1Lib.Tests.RuntimeShortcutTests`，涵蓋改鍵與單次觸發、衝突拒絕、作用域、鎖定、解除與還原、存讀、錄製釋放、重複登錄與觀察者通知。後續先完成此 API 的編譯與 PlayMode 驗證，再依任務卡順序接上 ScrollView。 [測試程式](../Packages/InputSystem/Tests/Runtime/RuntimeShortcutTests.cs)
+
+## 2026-11-17 測試中斷調查
+
+該次 Unity 日誌停於 17:24:13 的腳本編譯階段，未產生測試結果檔。同時段 Windows System 記錄有 17:24:41 的 Kernel-Power 41、17:24:50 的 EventLog 6008，以及 WER-SystemErrorReporting 1001 的 bugcheck `0x0000000A`。這些事件確認當時發生系統當機並重新啟動，足以解釋測試程序與工具執行連線消失。具體造成藍畫面的驅動程式或硬體原因仍待系統層診斷。日誌位於 `W:/UnityProject/Yu5h1LibTest-Build/logs/20261117-172353-tests.log`。
+
 ## 尚未決定
 
 - VCP 要用哪個既有指令做試遷移。等 ScrollView 與雙 UI 驗證完成後，再依文字焦點與彈窗影響挑選。

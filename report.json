@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-11-17T04:26:29.615956+00:00",
+  "updated_at": "2026-11-18T13:10:40.764236+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -3343,15 +3343,15 @@
     },
     {
       "id": "unity-runtime-shortcuts",
-      "summary": "規劃已整理，待使用者恢復後開始。以 ScrollView 循環為第一個可改鍵指令，驗證 uGUI 與 UI Toolkit 共用鍵位。",
-      "status": "planned",
+      "summary": "Common 快捷鍵 API、Input System 接合與定向測試草稿已整理。2026-11-18 依使用者要求先提交接續點，編譯與 PlayMode 驗收待恢復後執行。",
+      "status": "in_progress",
       "title": "Unity 執行時快捷鍵",
       "goal_ref": {
         "document": "Documentation/RuntimeShortcutsPlan.md#問題與目標"
       },
       "pending_items": [
         {
-          "title": "建立 Common 快捷鍵 API 與 Unity Input System 接線",
+          "title": "完成 Common 快捷鍵 API 與 Input System 接線及驗收",
           "id": "common-and-input-system",
           "status": "planned",
           "activity": [
@@ -3359,6 +3359,18 @@
               "event": "created",
               "actor": "codex",
               "at": "2026-11-13T11:53:33.815464+00:00"
+            },
+            {
+              "event": "started",
+              "actor": "codex",
+              "at": "2026-11-18T13:10:40.764236+00:00",
+              "session": "Unity shortcut API checkpoint"
+            },
+            {
+              "event": "released",
+              "actor": "codex",
+              "at": "2026-11-18T13:10:40.764236+00:00",
+              "session": "Unity shortcut API checkpoint"
             }
           ]
         },
