@@ -71,7 +71,7 @@ namespace Yu5h1Lib.UI
         internal static bool HasComposition()
         {
             var input = EventSystem.current?.currentInputModule?.input;
-            string composition = input is UIInputHandler ? Input.compositionString : input?.compositionString ?? Input.compositionString;
+            string composition = input is UIInputHandler ? UnityEngine.Input.compositionString : input?.compositionString ?? UnityEngine.Input.compositionString;
             return !string.IsNullOrEmpty(composition);
         }
 
