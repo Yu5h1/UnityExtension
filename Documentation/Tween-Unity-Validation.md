@@ -35,3 +35,16 @@ UnityExtension `953c149` 交付 `FrameStepResolver` 的經過時間入口、`Mat
 該輪暫時從工作區載入 Motion `0.1.0`，提供 Combat-Aesthetics 的 `BoneChainComponent`。結束後以 SHA-256 核對 KFC 的 `manifest.json` 與 `packages-lock.json` 已還原。固定 Motion 套件相依的工作由 [Combat-Aesthetics 次級動畫卡片](http://127.0.0.1:8001/?scope=combat-aesthetic&pin=secondary-motion) 追蹤。
 
 本機原始紀錄為 `bin/Validation/KFCSpriteFrames/Debug/Logs/20261117-115325-KFC.log`，以 `KFC SPRITE FRAMES ALL PASS` 為該輪結束標記。
+
+## KFC 計時與 Tween 接線
+
+2026-11-17 在 KFC 的 `Assets/Test/SpriteFramePlayback/Simple.unity` 以 Unity `6000.6.0f1` 進入 Play Mode。測試於執行時建立 UnityEvent 接線，讓單次 Timer 完成時呼叫 `RepeaterObject.Resolve()`，每次成功計次重新啟動 Timer，並讓 `TweenFade` 從起點播放。Motion 版本為本機 `0.1.0`，實際載入的 Core 為含單輪 Wait 綁定的工作區 DLL（SHA-256 `78D57EABEBCD907612C08A1BF399180EFD31EA9BDC8024312CCD2E8FE01AC8CC`）。測完以 SHA-256 核對 KFC 的 manifest 與 lockfile 已還原。
+
+| 驗證項目 | 觀察結果 |
+| --- | --- |
+| 三輪與事件順序 | `Repeater.count = 2` 時，前兩輪各重啟一次。第二次重啟後發出次數用完的通知，接著第三輪跑完並停止。 |
+| 舊 Wait | 第一輪的 Wait 在第二輪開始後結束等待，呼叫 `Reset()` 後第二輪的計時位置維持原值。 |
+| 時鐘與播放 | `Time.timeScale = 0` 時縮放 Timer 保持原位置。恢復後 Timer 正常觸發淡入。反播回到起點時，Repeater 的重啟次數維持為二。 |
+| KFC Sprite 特效 | `FX_SpriteRendererReceiver` 每次啟動 Timer 後取得新的 Wait。以實際特效協程重啟計時，只有新一輪等滿後觸發一次完成回呼。 |
+
+本機原始紀錄為 `bin/Validation/KFCTimerTween/Debug/Logs/20261117-123936-KFC.log`，以 `KFC TIMER TWEEN ALL PASS` 為該輪結束標記。既有淡入 Prefab 仍待場景驗收。

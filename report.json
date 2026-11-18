@@ -3430,6 +3430,20 @@
               "at": "2026-11-13T11:53:33.815464+00:00"
             }
           ]
+        },
+        {
+          "title": "問題：快捷鍵的 Yu5h1Lib.Input 命名空間使 uGUI 的 Input.compositionString 無法編譯，VCP 定向驗證回報 CS0234",
+          "priority": 2,
+          "status": "planned",
+          "id": "shortcut-input-namespace-ime-conflict",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "codex",
+              "at": "2026-11-17T12:44:10.592805+00:00",
+              "session": "VCP Timer 遷移"
+            }
+          ]
         }
       ]
     }
