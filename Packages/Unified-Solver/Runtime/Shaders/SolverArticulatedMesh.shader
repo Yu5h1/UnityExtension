@@ -4,15 +4,31 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
     {
         _BaseMap ("Base Map", 2D) = "white" {}
         _Tint ("Tint", Color) = (1, 1, 1, 1)
+        [Normal] _BumpMap ("Normal Map", 2D) = "bump" {}
+        _BumpScale ("Normal Scale", Float) = 1
+        // R = metallic, A = smoothness, as URP Lit reads it.
+        _MetallicGlossMap ("Metallic (R) Smoothness (A)", 2D) = "white" {}
+        _Metallic ("Metallic", Range(0, 1)) = 0
+        _Smoothness ("Smoothness", Range(0, 1)) = 0.5
+        _SpecularStrength ("Specular Strength", Range(0, 4)) = 1
+        _EnvironmentReflections ("Environment Reflections", Float) = 1
+        _AlphaClip ("Alpha Clip", Float) = 0
+        _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
+        [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 2
     }
 
     SubShader
     {
-        Tags { "RenderType"="Opaque" "Queue"="Geometry" }
+        Tags
+        {
+            "RenderType"="Opaque"
+            "Queue"="Geometry"
+            "RenderPipeline"="UniversalPipeline"
+        }
         LOD 100
 
-        CGINCLUDE
-        #include "UnityCG.cginc"
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "SolverBodyFrameTypes.hlsl"
 
         StructuredBuffer<Particle> _Particles;
@@ -33,9 +49,27 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
         // Which end of the supplied mesh is the head. Nothing in the geometry
         // says, so it has to be told.
         float _MeshFlipForward;
-        sampler2D _BaseMap;
+
+        TEXTURE2D(_BaseMap);
+        SAMPLER(sampler_BaseMap);
+        TEXTURE2D(_BumpMap);
+        SAMPLER(sampler_BumpMap);
+        TEXTURE2D(_MetallicGlossMap);
+        SAMPLER(sampler_MetallicGlossMap);
+
+        CBUFFER_START(UnityPerMaterial)
+        // Shared by all three maps: they are drawn on the same layout.
         float4 _BaseMap_ST;
-        float4 _Tint;
+        half4 _Tint;
+        half _BumpScale;
+        half _Metallic;
+        half _Smoothness;
+        half _SpecularStrength;
+        half _EnvironmentReflections;
+        half _AlphaClip;
+        half _Cutoff;
+        half _Cull;
+        CBUFFER_END
 
         float AxisCoordinate(float3 value)
         {
@@ -87,12 +121,18 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                 frame.normal * localNormal.z);
         }
 
+        // The tangent is carried for the normal map. It is a direction along
+        // the surface, so it scales with the mesh (unlike the normal, which
+        // scales inversely) and then turns with the same frames. Passes that do
+        // not use it get it optimised away.
         void DeformVertex(
             float3 meshPosition,
             float3 meshNormal,
+            float4 meshTangent,
             uint instanceID,
             out float3 worldPosition,
             out float3 worldNormal,
+            out float4 worldTangent,
             out float3 color)
         {
             SolverInstance instance =
@@ -123,6 +163,13 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                                 0.0001,
                                 0.0001,
                                 0.0001))));
+            // Safe because a mesh imported without tangents supplies zeroes.
+            float3 localTangent =
+                SafeNormalize(
+                    MeshToCanonical(
+                        meshTangent.xyz *
+                        _BaseVisualScale *
+                        meshScale));
             float longitudinal = saturate(
                 (AxisCoordinate(meshPosition) -
                  _MeshAxisMin) /
@@ -147,6 +194,7 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                 longitudinal = 1.0 - longitudinal;
                 localPosition.xy = -localPosition.xy;
                 localNormal.xy = -localNormal.xy;
+                localTangent.xy = -localTangent.xy;
             }
             float spacing =
                 instance.topology ==
@@ -184,6 +232,14 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                             localNormal,
                             middle),
                         blend));
+                worldTangent.xyz = lerp(
+                    FrameNormal(
+                        localTangent,
+                        tail),
+                    FrameNormal(
+                        localTangent,
+                        middle),
+                    blend);
             }
             else
             {
@@ -210,7 +266,40 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                             localNormal,
                             head),
                         blend));
+                worldTangent.xyz = lerp(
+                    FrameNormal(
+                        localTangent,
+                        middle),
+                    FrameNormal(
+                        localTangent,
+                        head),
+                    blend);
             }
+
+            // Re-orthogonalise against the blended normal. The two lerps drift
+            // apart slightly between frames, and a skewed basis tilts the
+            // normal map. Not normalised here: the fragment does it once.
+            worldTangent.xyz -=
+                worldNormal *
+                dot(worldTangent.xyz, worldNormal);
+
+            // The bitangent sign has to follow any mirroring on the way to
+            // world space, or the normal map's V detail comes out inverted.
+            // Two sources can mirror: the axis swap in MeshToCanonical (an
+            // odd permutation for the X and Z forward axes) and the frame
+            // basis itself, whose handedness the solver does not promise.
+            float frameHandedness =
+                dot(
+                    cross(middle.side, middle.tangent),
+                    middle.normal) < 0.0
+                    ? -1.0
+                    : 1.0;
+            float swapHandedness =
+                _MeshForwardAxis == 1 ? 1.0 : -1.0;
+            worldTangent.w =
+                (meshTangent.w < 0.0 ? -1.0 : 1.0) *
+                frameHandedness *
+                swapHandedness;
 
             // Fade by collapsing the body onto its own middle, not by alpha.
             //
@@ -235,120 +324,291 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                 _Particles[
                     instance.particleOffset].color;
         }
-        ENDCG
+        ENDHLSL
 
+        // Main light only, Blinn-Phong instead of GGX, ambient from the probe
+        // per vertex, one cube sample for reflections and no shadow lookup.
+        // That is about the cheapest model that still reads as the particle
+        // fish's URP Particles/Lit: same maps, same metallic/smoothness
+        // meaning, a highlight that moves with the light. Additional lights
+        // are deliberately ignored; a school is hundreds of instances.
         Pass
         {
-            CGPROGRAM
+            Name "ForwardLit"
+            Tags { "LightMode"="UniversalForward" }
+            Cull [_Cull]
+
+            HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
             #pragma target 5.0
 
-            struct appdata
+            #pragma shader_feature_local _NORMALMAP
+            #pragma shader_feature_local_fragment _METALLICGLOSSMAP
+            #pragma shader_feature_local_fragment _ALPHATEST_ON
+            #pragma shader_feature_local_fragment _ENVIRONMENTREFLECTIONS_OFF
+            #pragma multi_compile_fog
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            struct Attributes
             {
-                float4 vertex : POSITION;
-                float3 normal : NORMAL;
+                float4 positionOS : POSITION;
+                float3 normalOS : NORMAL;
+                float4 tangentOS : TANGENT;
                 float2 uv : TEXCOORD0;
             };
 
-            struct v2f
+            struct Varyings
             {
-                float4 pos : SV_POSITION;
-                float3 normal : TEXCOORD0;
-                float3 color : TEXCOORD1;
-                float2 uv : TEXCOORD2;
+                float4 positionCS : SV_POSITION;
+                float2 uv : TEXCOORD0;
+                float3 positionWS : TEXCOORD1;
+                half3 normalWS : TEXCOORD2;
+            #if defined(_NORMALMAP)
+                half4 tangentWS : TEXCOORD3;
+            #endif
+                half3 color : TEXCOORD4;
+                half3 ambient : TEXCOORD5;
+                half fogFactor : TEXCOORD6;
             };
 
-            v2f vert(
-                appdata v,
+            Varyings vert(
+                Attributes v,
                 uint instanceID : SV_InstanceID)
             {
-                v2f o;
+                Varyings o;
                 float3 worldPosition;
                 float3 worldNormal;
+                float4 worldTangent;
                 float3 color;
                 DeformVertex(
-                    v.vertex.xyz,
-                    v.normal,
+                    v.positionOS.xyz,
+                    v.normalOS,
+                    v.tangentOS,
                     instanceID,
                     worldPosition,
                     worldNormal,
+                    worldTangent,
                     color);
-                o.pos = UnityWorldToClipPos(
-                    float4(worldPosition, 1.0));
-                o.normal = worldNormal;
+                o.positionCS =
+                    TransformWorldToHClip(worldPosition);
+                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                o.positionWS = worldPosition;
+                o.normalWS = worldNormal;
+            #if defined(_NORMALMAP)
+                o.tangentWS = worldTangent;
+            #endif
                 o.color = color;
-                o.uv =
-                    TRANSFORM_TEX(v.uv, _BaseMap);
+                o.ambient = SampleSH(worldNormal);
+                o.fogFactor =
+                    ComputeFogFactor(o.positionCS.z);
                 return o;
             }
 
-            fixed4 frag(v2f i) : SV_Target
+            half4 frag(Varyings i) : SV_Target
             {
-                float diffuse = saturate(
-                    dot(
-                        normalize(i.normal),
-                        normalize(
-                            float3(0.5, 1.0, 0.3))));
-                float lighting =
-                    0.3 + 0.7 * diffuse;
-                float4 baseColor =
-                    tex2D(_BaseMap, i.uv) *
+                half4 baseColor =
+                    SAMPLE_TEXTURE2D(
+                        _BaseMap,
+                        sampler_BaseMap,
+                        i.uv) *
                     _Tint;
-                return baseColor *
-                    float4(
-                        i.color * lighting,
-                        1.0);
+            #if defined(_ALPHATEST_ON)
+                clip(baseColor.a - _Cutoff);
+            #endif
+                half3 albedo = baseColor.rgb * i.color;
+
+                // Same reading as URP Lit: with a map, metallic is its red
+                // channel and _Metallic is ignored; smoothness is its alpha
+                // scaled by _Smoothness.
+            #if defined(_METALLICGLOSSMAP)
+                half4 metallicGloss =
+                    SAMPLE_TEXTURE2D(
+                        _MetallicGlossMap,
+                        sampler_MetallicGlossMap,
+                        i.uv);
+                half metallic = metallicGloss.r;
+                half smoothness =
+                    metallicGloss.a * _Smoothness;
+            #else
+                half metallic = _Metallic;
+                half smoothness = _Smoothness;
+            #endif
+
+                half3 normalWS = normalize(i.normalWS);
+            #if defined(_NORMALMAP)
+                half3 normalTS = UnpackNormalScale(
+                    SAMPLE_TEXTURE2D(
+                        _BumpMap,
+                        sampler_BumpMap,
+                        i.uv),
+                    _BumpScale);
+                // A negative tiling mirrors the picture on the surface, so the
+                // relief has to be mirrored with it. The mesh tangents only
+                // know the mesh's own UV direction.
+                normalTS.x *= _BaseMap_ST.x < 0.0 ? -1.0 : 1.0;
+                normalTS.y *= _BaseMap_ST.y < 0.0 ? -1.0 : 1.0;
+                half3 tangentWS = normalize(i.tangentWS.xyz);
+                half3 bitangentWS =
+                    cross(normalWS, tangentWS) *
+                    i.tangentWS.w;
+                normalWS = normalize(
+                    TransformTangentToWorld(
+                        normalTS,
+                        half3x3(
+                            tangentWS,
+                            bitangentWS,
+                            normalWS)));
+            #endif
+
+                half3 viewDirWS =
+                    GetWorldSpaceNormalizeViewDir(
+                        i.positionWS);
+                half3 lightDirWS = _MainLightPosition.xyz;
+                half3 lightColor = _MainLightColor.rgb;
+                half NdotL = saturate(
+                    dot(normalWS, lightDirWS));
+
+                half3 diffuseColor =
+                    albedo * (1.0 - 0.96 * metallic);
+                half3 specularColor = lerp(
+                    half3(0.04, 0.04, 0.04),
+                    albedo,
+                    metallic);
+
+                // Normalised Blinn-Phong. Without the (n + 8) / 8 factor a
+                // glossy surface spreads the same energy over a tiny lobe and
+                // the highlight all but disappears, which is why plain
+                // SimpleLit looks flatter than Lit. Float, not half: at this
+                // exponent half precision bands the lobe.
+                float specularPower =
+                    exp2(10.0 * smoothness + 1.0);
+                float NdotH = saturate(
+                    dot(
+                        (float3)normalWS,
+                        SafeNormalize(
+                            (float3)lightDirWS +
+                            (float3)viewDirWS)));
+                half specular = (half)(
+                    pow(NdotH, specularPower) *
+                    (specularPower + 8.0) *
+                    0.125);
+
+                half3 color =
+                    diffuseColor *
+                        (i.ambient + lightColor * NdotL) +
+                    specularColor *
+                        lightColor *
+                        (specular * NdotL * _SpecularStrength);
+
+            #if !defined(_ENVIRONMENTREFLECTIONS_OFF)
+                // The global sky cube rather than per-object probes: the whole
+                // school is one draw, so a probe picked at its bounds centre
+                // would be no more correct and costs the blending.
+                half perceptualRoughness = 1.0 - smoothness;
+                half roughness =
+                    perceptualRoughness *
+                    perceptualRoughness;
+                half3 reflectDirWS =
+                    reflect(-viewDirWS, normalWS);
+                half4 encoded = SAMPLE_TEXTURECUBE_LOD(
+                    _GlossyEnvironmentCubeMap,
+                    sampler_GlossyEnvironmentCubeMap,
+                    reflectDirWS,
+                    PerceptualRoughnessToMipmapLevel(
+                        perceptualRoughness));
+                half3 environment =
+                    DecodeHDREnvironment(
+                        encoded,
+                        _GlossyEnvironmentCubeMap_HDR);
+                half fresnelBase = 1.0 - saturate(
+                    dot(normalWS, viewDirWS));
+                half fresnel =
+                    fresnelBase * fresnelBase *
+                    fresnelBase * fresnelBase;
+                half grazing = saturate(
+                    smoothness +
+                    lerp(0.04, 1.0, metallic));
+                color +=
+                    environment *
+                    lerp(
+                        specularColor,
+                        half3(grazing, grazing, grazing),
+                        fresnel) /
+                    (roughness * roughness + 1.0);
+            #endif
+
+                color = MixFog(color, i.fogFactor);
+                return half4(color, 1.0);
             }
-            ENDCG
+            ENDHLSL
         }
 
+        // URP's own bias path. The built-in TRANSFER_SHADOW_CASTER macros read
+        // unity_LightShadowBias, which URP does not set.
         Pass
         {
             Name "ShadowCaster"
             Tags { "LightMode"="ShadowCaster" }
             ZWrite On
             ZTest LEqual
+            ColorMask 0
+            Cull [_Cull]
 
-            CGPROGRAM
+            HLSLPROGRAM
             #pragma vertex vertShadow
             #pragma fragment fragShadow
             #pragma target 5.0
-            #pragma multi_compile_shadowcaster
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
 
-            struct v2fShadow
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+
+            float3 _LightDirection;
+            float3 _LightPosition;
+
+            struct AttributesShadow
             {
-                V2F_SHADOW_CASTER;
+                float4 positionOS : POSITION;
+                float3 normalOS : NORMAL;
             };
 
-            v2fShadow vertShadow(
-                appdata_base v,
-                uint instanceID : SV_InstanceID)
+            float4 vertShadow(
+                AttributesShadow v,
+                uint instanceID : SV_InstanceID) : SV_POSITION
             {
-                v2fShadow o;
                 float3 worldPosition;
                 float3 worldNormal;
+                float4 worldTangent;
                 float3 color;
                 DeformVertex(
-                    v.vertex.xyz,
-                    v.normal,
+                    v.positionOS.xyz,
+                    v.normalOS,
+                    float4(1.0, 0.0, 0.0, 1.0),
                     instanceID,
                     worldPosition,
                     worldNormal,
+                    worldTangent,
                     color);
-                v.vertex =
-                    float4(worldPosition, 1.0);
-                v.normal = worldNormal;
-                TRANSFER_SHADOW_CASTER_NORMALOFFSET(o)
-                return o;
+            #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
+                float3 lightDirectionWS =
+                    normalize(_LightPosition - worldPosition);
+            #else
+                float3 lightDirectionWS = _LightDirection;
+            #endif
+                float4 positionCS = TransformWorldToHClip(
+                    ApplyShadowBias(
+                        worldPosition,
+                        worldNormal,
+                        lightDirectionWS));
+                return ApplyShadowClamping(positionCS);
             }
 
-            float4 fragShadow(
-                v2fShadow i) : SV_Target
+            half4 fragShadow() : SV_Target
             {
-                SHADOW_CASTER_FRAGMENT(i)
+                return 0;
             }
-            ENDCG
+            ENDHLSL
         }
     }
 }

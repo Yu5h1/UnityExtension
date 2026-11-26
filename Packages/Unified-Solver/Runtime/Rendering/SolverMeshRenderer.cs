@@ -545,16 +545,36 @@ namespace Yu5h1Lib.UnifiedSolver
                 return;
             }
 
-            Texture texture = null;
-            if (source.HasProperty("_BaseMap"))
-                texture = source.GetTexture("_BaseMap");
-            if (texture == null &&
-                source.HasProperty("_MainTex"))
+            // Everything the two shaders share by name: normal and metallic
+            // maps, smoothness, cull, cutoff. The articulated shader uses URP
+            // Lit's names on purpose, so a Lit material works as a source too.
+            destination.CopyMatchingPropertiesFromMaterial(source);
+
+            // The names that differ. Legacy and particle shaders call the base
+            // map _MainTex, and the tint goes by three names.
+            string baseMapName = null;
+            if (source.HasProperty("_BaseMap") &&
+                source.GetTexture("_BaseMap") != null)
             {
-                texture = source.GetTexture("_MainTex");
+                baseMapName = "_BaseMap";
             }
-            if (texture != null)
-                destination.SetTexture("_BaseMap", texture);
+            else if (source.HasProperty("_MainTex") &&
+                     source.GetTexture("_MainTex") != null)
+            {
+                baseMapName = "_MainTex";
+            }
+            if (baseMapName != null)
+            {
+                destination.SetTexture(
+                    "_BaseMap",
+                    source.GetTexture(baseMapName));
+                destination.SetTextureScale(
+                    "_BaseMap",
+                    source.GetTextureScale(baseMapName));
+                destination.SetTextureOffset(
+                    "_BaseMap",
+                    source.GetTextureOffset(baseMapName));
+            }
 
             Color tint = Color.white;
             if (source.HasProperty("_Tint"))
@@ -564,6 +584,57 @@ namespace Yu5h1Lib.UnifiedSolver
             else if (source.HasProperty("_Color"))
                 tint = source.GetColor("_Color");
             destination.SetColor("_Tint", tint);
+
+            ApplyArticulatedKeywords(destination);
+        }
+
+        // Derived from the properties rather than copied, because the shader
+        // has no custom inspector to set them and a source material on another
+        // shader may not use the same keyword names.
+        // A custom articulatedShader on the Render Profile may lack any of
+        // these, so each is checked before it is read.
+        static void ApplyArticulatedKeywords(
+            Material material)
+        {
+            SetKeyword(
+                material,
+                "_NORMALMAP",
+                HasTexture(material, "_BumpMap"));
+            SetKeyword(
+                material,
+                "_METALLICGLOSSMAP",
+                HasTexture(material, "_MetallicGlossMap"));
+            SetKeyword(
+                material,
+                "_ALPHATEST_ON",
+                material.HasProperty("_AlphaClip") &&
+                material.GetFloat("_AlphaClip") > 0.5f);
+            SetKeyword(
+                material,
+                "_ENVIRONMENTREFLECTIONS_OFF",
+                material.HasProperty(
+                    "_EnvironmentReflections") &&
+                material.GetFloat(
+                    "_EnvironmentReflections") < 0.5f);
+        }
+
+        static bool HasTexture(
+            Material material,
+            string name)
+        {
+            return material.HasProperty(name) &&
+                material.GetTexture(name) != null;
+        }
+
+        static void SetKeyword(
+            Material material,
+            string keyword,
+            bool enabled)
+        {
+            if (enabled)
+                material.EnableKeyword(keyword);
+            else
+                material.DisableKeyword(keyword);
         }
 
         static Vector3 GetBaseVisualScale(
