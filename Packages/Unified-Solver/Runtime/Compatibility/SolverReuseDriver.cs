@@ -47,6 +47,24 @@ namespace Yu5h1Lib.UnifiedSolver
         {
             _instance = null;
             _ordinal = 0;
+            DestroyLeftovers();
+        }
+
+        // Hosts made before the host stopped using HideAndDontSave outlived
+        // their play session -- DontSave objects are not destroyed on leaving
+        // play mode -- and, with domain reload off, one more piled up every
+        // run. Each kept ticking in the next run and its FixedUpdate created a
+        // SolverManager in scenes that have no solver. Clear them before the
+        // first frame; Destroy would wait until after a FixedUpdate.
+        static void DestroyLeftovers()
+        {
+            SolverReuseDriver[] drivers =
+                Resources.FindObjectsOfTypeAll<SolverReuseDriver>();
+            for (int i = 0; i < drivers.Length; i++)
+            {
+                if (drivers[i] != null)
+                    DestroyImmediate(drivers[i].gameObject);
+            }
         }
 
         static SolverReuseDriver Instance
@@ -55,9 +73,12 @@ namespace Yu5h1Lib.UnifiedSolver
             {
                 if (_instance == null)
                 {
+                    // Hidden but saveable, so it stays in the
+                    // DontDestroyOnLoad scene, which Unity unloads when play
+                    // mode ends. HideAndDontSave would survive that.
                     var host = new GameObject("Solver Reuse Driver")
                     {
-                        hideFlags = HideFlags.HideAndDontSave
+                        hideFlags = HideFlags.HideInHierarchy
                     };
                     DontDestroyOnLoad(host);
                     _instance =
@@ -112,9 +133,12 @@ namespace Yu5h1Lib.UnifiedSolver
             Pump(false);
         }
 
+        // Only asks. SolverManager.Instance creates a solver when none exists,
+        // and a driver must never be the reason a scene has one.
         void FixedUpdate()
         {
             Pump(
+                SolverManager.Exists() &&
                 SolverReuse.HasStepped(SolverManager.Instance));
         }
 
