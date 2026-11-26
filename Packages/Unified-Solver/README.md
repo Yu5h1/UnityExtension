@@ -6,24 +6,13 @@
 
 ## 安裝前置需求
 
-本套件目前不包含原作者的 Solver 原始碼，因此不是 self-contained package。使用者必須自行取得相容版本的原作者 Unity Project。
+本套件不包含原作者的 Solver 原始碼，也不再把它放在套件內。Solver 原始碼由**使用端專案**以獨立組件 `UnifiedSolver` 提供，本套件的 Runtime 與 Editor asmdef 以名稱引用這個組件。原作者的程式不放進 Yu5h1Lib repository。
 
-乾淨安裝流程：
+目前的提供者是 BonghuoVR 的內嵌套件 `Packages/com.bonghuovr.unified-solver`（修改過的版本，與開源版有差異，由 BonghuoVR repository 追蹤）。其他專案要使用本套件時，需放入同一份內嵌套件，或任何以 `UnifiedSolver` 為 asmdef 名稱、提供相同 global type 的組件。
 
-1. Clone 或下載本 `UnityExtension` repository。
-2. Clone 或下載原作者的完整 Unity Project。
-3. 從原作者 Project 複製：
-   - `Assets/unified-solver/Runtime`
-     到本套件的
-     `Runtime/Dependencies/unified-solver/Runtime`
-   - `Assets/unified-solver/Editor`
-     到本套件的
-     `Editor/Dependencies/unified-solver/Editor`
-4. 在 Unity Package Manager 選擇 **Add package from disk**，並指定本目錄的 `package.json`。
+不要在專案中保留第二份 Solver 原始碼（例如舊做法的 `Runtime/Dependencies` 或 `Assets/unified-solver`），否則 `SolverManager`、`ClothGenerator` 等 global type 會重複定義。
 
-`Runtime/Dependencies` 與 `Editor/Dependencies` 不由本 repository 追蹤；每次乾淨 clone 後都必須重新放入相依原始碼。
-
-不要同時在 Unity Project 的 `Assets` 下保留另一份相同的 Solver 原始碼，否則 `SolverManager`、`ClothGenerator` 等 global type 會重複定義。
+本套件預計由 Yu5h1Lib Motion 的 particle physics 取代。
 
 ## 已驗證的原版
 
