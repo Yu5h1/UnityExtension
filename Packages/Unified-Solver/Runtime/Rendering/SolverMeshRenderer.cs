@@ -54,6 +54,10 @@ namespace Yu5h1Lib.UnifiedSolver
                 return;
             }
 
+#if UNITY_EDITOR
+            InvalidateRuntimeMaterialIfSourceChanged(renderProfile);
+#endif
+
             if (_emitter.InstanceCount == 0 ||
                 _emitter.Solver == null)
             {
@@ -692,6 +696,36 @@ namespace Yu5h1Lib.UnifiedSolver
                     return value.y;
             }
         }
+
+#if UNITY_EDITOR
+        Material _syncedSource;
+        int _syncedSourceDirtyCount;
+
+        // Editor only. The runtime copy is taken once, so edits to the Render
+        // Profile's material made during Play never reached the screen and
+        // had to be tested by leaving Play. The dirty count rises with every
+        // inspector edit of the material, so a changed count, or a different
+        // material, drops the copy and the draw below rebuilds it from the
+        // asset. The edits stay on the asset after Play, which is the point:
+        // nothing has to be copied back by hand.
+        void InvalidateRuntimeMaterialIfSourceChanged(
+            SolverRenderProfile renderProfile)
+        {
+            Material source = renderProfile.sourceMaterial;
+            int dirtyCount = source != null
+                ? UnityEditor.EditorUtility.GetDirtyCount(source)
+                : 0;
+            if (source == _syncedSource &&
+                dirtyCount == _syncedSourceDirtyCount)
+            {
+                return;
+            }
+
+            _syncedSource = source;
+            _syncedSourceDirtyCount = dirtyCount;
+            DestroyRuntimeMaterial();
+        }
+#endif
 
         void DestroyRuntimeMaterial()
         {
