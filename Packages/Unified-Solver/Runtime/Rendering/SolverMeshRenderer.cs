@@ -54,10 +54,6 @@ namespace Yu5h1Lib.UnifiedSolver
                 return;
             }
 
-#if UNITY_EDITOR
-            InvalidateRuntimeMaterialIfSourceChanged(renderProfile);
-#endif
-
             if (_emitter.InstanceCount == 0 ||
                 _emitter.Solver == null)
             {
@@ -698,32 +694,88 @@ namespace Yu5h1Lib.UnifiedSolver
         }
 
 #if UNITY_EDITOR
-        Material _syncedSource;
-        int _syncedSourceDirtyCount;
-
         // Editor only. The runtime copy is taken once, so edits to the Render
         // Profile's material made during Play never reached the screen and
-        // had to be tested by leaving Play. The dirty count rises with every
-        // inspector edit of the material, so a changed count, or a different
-        // material, drops the copy and the draw below rebuilds it from the
-        // asset. The edits stay on the asset after Play, which is the point:
-        // nothing has to be copied back by hand.
-        void InvalidateRuntimeMaterialIfSourceChanged(
-            SolverRenderProfile renderProfile)
+        // had to be tested by leaving Play. Driven by the editor's change
+        // events rather than a check in Update, so nothing runs per frame;
+        // the work happens only when an asset is edited. The edits stay on
+        // the asset after Play: nothing has to be copied back by hand.
+        void OnEnable()
         {
-            Material source = renderProfile.sourceMaterial;
-            int dirtyCount = source != null
-                ? UnityEditor.EditorUtility.GetDirtyCount(source)
-                : 0;
-            if (source == _syncedSource &&
-                dirtyCount == _syncedSourceDirtyCount)
+            UnityEditor.ObjectChangeEvents.changesPublished +=
+                OnEditorChangesPublished;
+        }
+
+        void OnDisable()
+        {
+            UnityEditor.ObjectChangeEvents.changesPublished -=
+                OnEditorChangesPublished;
+        }
+
+        void OnEditorChangesPublished(
+            ref UnityEditor.ObjectChangeEventStream stream)
+        {
+            if (_runtimeMaterial == null ||
+                _activeRenderProfile == null)
             {
                 return;
             }
 
-            _syncedSource = source;
-            _syncedSourceDirtyCount = dirtyCount;
-            DestroyRuntimeMaterial();
+            Material source = _activeRenderProfile.sourceMaterial;
+            int sourceId = source != null
+                ? source.GetInstanceID()
+                : 0;
+            int profileId = _activeRenderProfile.GetInstanceID();
+
+            for (int i = 0; i < stream.length; i++)
+            {
+                if (stream.GetEventType(i) !=
+                    UnityEditor.ObjectChangeKind
+                        .ChangeAssetObjectProperties)
+                {
+                    continue;
+                }
+
+                stream.GetChangeAssetObjectPropertiesEvent(
+                    i,
+                    out var change);
+
+                // The profile itself changed, possibly to another material
+                // or shader: drop the copy and let the next draw rebuild it.
+                if (change.instanceId == profileId)
+                {
+                    DestroyRuntimeMaterial();
+                    return;
+                }
+
+                // The material changed: update the copy in place, so the
+                // object being drawn stays the same one.
+                if (sourceId != 0 &&
+                    change.instanceId == sourceId)
+                {
+                    ResyncRuntimeMaterial(source);
+                    return;
+                }
+            }
+        }
+
+        void ResyncRuntimeMaterial(Material source)
+        {
+            bool rigid =
+                _emitter != null &&
+                _emitter.profile != null &&
+                _emitter.profile.MeshMode == SolverMeshMode.Rigid;
+
+            if (rigid)
+            {
+                _runtimeMaterial.shader = source.shader;
+                _runtimeMaterial.CopyPropertiesFromMaterial(source);
+                _runtimeMaterial.enableInstancing = true;
+            }
+            else
+            {
+                CopyMaterialProperties(source, _runtimeMaterial);
+            }
         }
 #endif
 
