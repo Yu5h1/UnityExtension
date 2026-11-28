@@ -11,30 +11,60 @@ namespace Yu5h1Lib.Tests
 {
     public class PartImportTests
     {
-        const string TestFolder = "Assets/__PartImportTests";
-        const string DataFolder = "Packages/com.yu5h1.animation/Tests/Data";
+        string _testFolder;
+        string _dataFolder;
 
         [SetUp]
         public void SetUp()
         {
-            if (AssetDatabase.IsValidFolder(TestFolder))
-                AssetDatabase.DeleteAsset(TestFolder);
-            AssetDatabase.CreateFolder("Assets", "__PartImportTests");
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(PartImportTests).Assembly);
+            Assert.IsNotNull(package, "The AssetIO package should contain the import test fixtures.");
+            _dataFolder = Path.Combine(package.resolvedPath, "Tests", "Data~");
+
+            string folderGuid = AssetDatabase.CreateFolder("Assets", "__PartImportTests");
+            string testFolder = AssetDatabase.GUIDToAssetPath(folderGuid);
+            Assert.IsNotEmpty(testFolder, "Unity should create a temporary folder under Assets.");
+            _testFolder = testFolder;
         }
 
         [TearDown]
         public void TearDown()
         {
-            if (AssetDatabase.IsValidFolder(TestFolder))
-                AssetDatabase.DeleteAsset(TestFolder);
+            string testFolder = _testFolder;
+            _testFolder = null;
+            if (testFolder != null)
+                Assert.IsTrue(AssetDatabase.DeleteAsset(testFolder), $"Could not clean up {testFolder}");
+        }
+
+        string StageFixture(string fileName)
+        {
+            string assetPath = $"{_testFolder}/{fileName}";
+            File.Copy(Path.Combine(_dataFolder, fileName), assetPath);
+            return assetPath;
+        }
+
+        GameObject StageGlb(string fileName)
+        {
+            string assetPath = StageFixture(fileName);
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+            Assert.IsNotNull(prefab, $"{fileName} should load as a GameObject. The test host needs glTFast.");
+            return prefab;
+        }
+
+        /// <summary>
+        ///   Imports the model before staging the JSON for the test's explicit call to PartImporter.
+        /// </summary>
+        string StagePart(string partName)
+        {
+            StageGlb($"{partName}.glb");
+            return StageFixture($"{partName}.part.json");
         }
 
         [Test]
         public void ImportValidParts_ProducesAssetsWithExpectedProperties()
         {
-            string swordJsonPath = $"{DataFolder}/sword.arming.part.json";
-            string helmetJsonPath = $"{DataFolder}/helmet.kettle.part.json";
-
+            string swordJsonPath = StagePart("sword.arming");
             var sword = PartImporter.Import(swordJsonPath);
             Assert.IsNotNull(sword, "sword.arming asset should be imported");
             Assert.AreEqual("sword.arming", sword.id);
@@ -53,6 +83,7 @@ namespace Yu5h1Lib.Tests
             Assert.AreEqual(0.091f, sword.attachPosition.y, 1e-4f);
             Assert.AreEqual(0f, sword.attachPosition.z, 1e-4f);
 
+            string helmetJsonPath = StagePart("helmet.kettle");
             var helmet = PartImporter.Import(helmetJsonPath);
             Assert.IsNotNull(helmet, "helmet.kettle asset should be imported");
             Assert.AreEqual("helmet.kettle", helmet.id);
@@ -70,19 +101,23 @@ namespace Yu5h1Lib.Tests
             var reloadedSword = AssetDatabase.LoadAssetAtPath<PartAsset>(swordAssetPath);
             Assert.IsNotNull(reloadedSword, "AssetDatabase should load sword.arming.asset");
             Assert.AreEqual("sword.arming", reloadedSword.id);
+            Assert.IsNotNull(reloadedSword.prefab);
 
             string helmetAssetPath = PartImporter.GetAssetPath(helmetJsonPath);
             var reloadedHelmet = AssetDatabase.LoadAssetAtPath<PartAsset>(helmetAssetPath);
             Assert.IsNotNull(reloadedHelmet, "AssetDatabase should load helmet.kettle.asset");
             Assert.AreEqual("helmet.kettle", reloadedHelmet.id);
+            Assert.IsNotNull(reloadedHelmet.prefab);
         }
 
         [Test]
         public void ImportSheathedSword_MultiAxisEulerRotation_MatchesPartWorldMatrixAndLocalDirection()
         {
-            string sheathedJsonPath = $"{DataFolder}/sword.sheathed.part.json";
+            var punchPrefab = StageGlb("punch-character.glb");
+            string sheathedJsonPath = StagePart("sword.sheathed");
             var sword = PartImporter.Import(sheathedJsonPath);
             Assert.IsNotNull(sword, "sword.sheathed asset should be imported");
+            Assert.AreEqual(PartImporter.GetAssetPath(sheathedJsonPath), AssetDatabase.GetAssetPath(sword));
             Assert.AreEqual("sword.sheathed", sword.id);
             Assert.AreEqual("pelvis", sword.targetBone);
             Assert.AreEqual(-0.2f, sword.offsetPosition.x, 1e-4f);
@@ -108,9 +143,6 @@ namespace Yu5h1Lib.Tests
             Assert.AreEqual(-0.3420201f, bladeDir.z, 1e-4f);
 
             // Attach to punch character and verify world coordinates and orientation
-            string charGlbPath = $"{DataFolder}/punch-character.glb";
-            var punchPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(charGlbPath);
-            Assert.IsNotNull(punchPrefab);
             var character = Object.Instantiate(punchPrefab);
             try
             {
@@ -138,14 +170,9 @@ namespace Yu5h1Lib.Tests
         [Test]
         public void ImportRealModel_AttachedToPunchCharacter_MatchesExpectedPositions()
         {
-            string swordJsonPath = $"{DataFolder}/sword.arming.part.json";
-            string helmetJsonPath = $"{DataFolder}/helmet.kettle.part.json";
-            string charGlbPath = $"{DataFolder}/punch-character.glb";
-
-            var sword = PartImporter.Import(swordJsonPath);
-            var helmet = PartImporter.Import(helmetJsonPath);
-            var punchPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(charGlbPath);
-            Assert.IsNotNull(punchPrefab, "punch-character.glb should load as a GameObject");
+            var punchPrefab = StageGlb("punch-character.glb");
+            var sword = PartImporter.Import(StagePart("sword.arming"));
+            var helmet = PartImporter.Import(StagePart("helmet.kettle"));
 
             var character = Object.Instantiate(punchPrefab);
             try
@@ -190,7 +217,7 @@ namespace Yu5h1Lib.Tests
         [Test]
         public void ImportInvalidPart_MissingTarget_LogsErrorAndProducesNoAsset()
         {
-            File.Copy($"{DataFolder}/sword.arming.glb", $"{TestFolder}/missing_target.glb", true);
+            File.Copy(Path.Combine(_dataFolder, "sword.arming.glb"), $"{_testFolder}/missing_target.glb");
 
             string json = @"{
   ""format"": ""yu5h1.part.draft"",
@@ -203,7 +230,7 @@ namespace Yu5h1Lib.Tests
     ""offset"": { ""position"": [0,0,0], ""rotation"": [0,0,0] }
   }
 }";
-            string jsonPath = $"{TestFolder}/missing_target.part.json";
+            string jsonPath = $"{_testFolder}/missing_target.part.json";
             File.WriteAllText(jsonPath, json);
 
             LogAssert.Expect(LogType.Error, new Regex(@"/attach/target"));
@@ -217,7 +244,7 @@ namespace Yu5h1Lib.Tests
         [Test]
         public void ImportInvalidPart_UnsupportedFormatVersion_LogsErrorAndProducesNoAsset()
         {
-            File.Copy($"{DataFolder}/sword.arming.glb", $"{TestFolder}/bad_version.glb", true);
+            File.Copy(Path.Combine(_dataFolder, "sword.arming.glb"), $"{_testFolder}/bad_version.glb");
 
             string json = @"{
   ""format"": ""yu5h1.part.draft"",
@@ -230,7 +257,7 @@ namespace Yu5h1Lib.Tests
     ""target"": ""wrist_r""
   }
 }";
-            string jsonPath = $"{TestFolder}/bad_version.part.json";
+            string jsonPath = $"{_testFolder}/bad_version.part.json";
             File.WriteAllText(jsonPath, json);
 
             LogAssert.Expect(LogType.Error, new Regex(@"/formatVersion"));
@@ -244,7 +271,7 @@ namespace Yu5h1Lib.Tests
         [Test]
         public void ImportInvalidPart_GlbMissingAttachNode_LogsErrorAndProducesNoAsset()
         {
-            byte[] glbBytes = File.ReadAllBytes($"{DataFolder}/helmet.kettle.glb");
+            byte[] glbBytes = File.ReadAllBytes(Path.Combine(_dataFolder, "helmet.kettle.glb"));
             byte[] targetPattern = Encoding.ASCII.GetBytes("\"attach\"");
             byte[] replacement = Encoding.ASCII.GetBytes("\"dummy_\"");
 
@@ -267,7 +294,7 @@ namespace Yu5h1Lib.Tests
                 }
             }
 
-            string modifiedGlbPath = $"{TestFolder}/no_attach.glb";
+            string modifiedGlbPath = $"{_testFolder}/no_attach.glb";
             File.WriteAllBytes(modifiedGlbPath, glbBytes);
 
             string json = @"{
@@ -281,7 +308,7 @@ namespace Yu5h1Lib.Tests
     ""target"": ""head""
   }
 }";
-            string jsonPath = $"{TestFolder}/no_attach.part.json";
+            string jsonPath = $"{_testFolder}/no_attach.part.json";
             File.WriteAllText(jsonPath, json);
 
             LogAssert.Expect(LogType.Error, new Regex(@"attach"));

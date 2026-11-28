@@ -1,0 +1,13 @@
+{
+  "name": "com.yu5h1.assetio",
+  "version": "0.1.0",
+  "displayName": "Yu5h1Lib.AssetIO",
+  "unity": "6000.3",
+  "unityRelease": "9f1",
+  "description": "Editor import workflows for Character Builder equipment, humanoid models, and motion clips.",
+  "dependencies": {
+    "com.yu5h1.animation": "0.0.0",
+    "com.yu5h1.library": "1.0.1",
+    "com.unity.cloud.gltfast": "6.20.0"
+  }
+}

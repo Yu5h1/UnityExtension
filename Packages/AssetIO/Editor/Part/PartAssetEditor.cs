@@ -47,7 +47,7 @@ namespace Yu5h1Lib.EditorExtension
                 string partJson = Path.Combine(dir, filename + ".part.json").Replace('\\', '/');
 
                 EditorGUILayout.Space();
-                if (File.Exists(partJson))
+                if (File.Exists(FileUtil.GetPhysicalPath(partJson)))
                 {
                     if (GUILayout.Button("Reimport from .part.json"))
                     {

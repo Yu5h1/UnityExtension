@@ -32,7 +32,8 @@ namespace Yu5h1Lib.EditorExtension
                 return null;
             }
 
-            string fullJsonPath = Path.GetFullPath(partJsonPath);
+            string jsonAssetPath = NormalizeToUnityAssetPath(partJsonPath);
+            string fullJsonPath = FileUtil.GetPhysicalPath(jsonAssetPath);
             if (!File.Exists(fullJsonPath))
             {
                 Debug.LogError($"[PartImporter] Part file not found: '{partJsonPath}'");
@@ -54,8 +55,8 @@ namespace Yu5h1Lib.EditorExtension
                 return null;
             }
 
-            string assetPath = NormalizeToUnityAssetPath(GetAssetPath(partJsonPath));
-            string dirRel = Path.GetDirectoryName(partJsonPath);
+            string assetPath = GetAssetPath(jsonAssetPath);
+            string dirRel = Path.GetDirectoryName(jsonAssetPath);
             string glbRelPath = string.IsNullOrEmpty(dirRel) ? desc.glb : Path.Combine(dirRel, desc.glb);
             string glbAssetPath = NormalizeToUnityAssetPath(glbRelPath);
 
@@ -68,6 +69,12 @@ namespace Yu5h1Lib.EditorExtension
                     AssetDatabase.ImportAsset(glbAssetPath, ImportAssetOptions.ForceSynchronousImport);
                     prefab = AssetDatabase.LoadAssetAtPath<GameObject>(glbAssetPath);
                 }
+            }
+
+            if (prefab == null)
+            {
+                Debug.LogError($"[PartImporter] Could not load '{glbAssetPath}' as a GameObject. Check the glTFast import of the model.");
+                return null;
             }
 
             PartAsset asset = AssetDatabase.LoadAssetAtPath<PartAsset>(assetPath);
@@ -114,25 +121,8 @@ namespace Yu5h1Lib.EditorExtension
                 return normalized;
             }
 
-            int assetsIdx = normalized.IndexOf("/Assets/", StringComparison.OrdinalIgnoreCase);
-            if (assetsIdx >= 0)
-            {
-                return normalized.Substring(assetsIdx + 1);
-            }
-
-            int animIdx = normalized.IndexOf("/Packages/Animation/", StringComparison.OrdinalIgnoreCase);
-            if (animIdx >= 0)
-            {
-                return "Packages/com.yu5h1.animation/" + normalized.Substring(animIdx + "/Packages/Animation/".Length);
-            }
-
-            int pkgIdx = normalized.IndexOf("/Packages/", StringComparison.OrdinalIgnoreCase);
-            if (pkgIdx >= 0)
-            {
-                return normalized.Substring(pkgIdx + 1);
-            }
-
-            return normalized;
+            string logicalPath = FileUtil.GetLogicalPath(Path.GetFullPath(normalized));
+            return string.IsNullOrEmpty(logicalPath) ? normalized : logicalPath;
         }
     }
 }

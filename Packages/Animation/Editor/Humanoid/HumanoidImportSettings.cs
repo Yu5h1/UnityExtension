@@ -6,7 +6,7 @@ namespace Yu5h1Lib.EditorExtension
 {
     /// <summary>
     ///   Import settings for a character or motion GLB, modelled on Unity's ModelImporter animation settings.
-    ///   <see cref="HumanoidImporter.Generate"/> reads them and writes the humanoid <see cref="Avatar"/> and the
+    ///   The AssetIO humanoid importer reads them and writes the humanoid <see cref="Avatar"/> and the
     ///   humanoid <see cref="AnimationClip"/> files as sub-assets of this asset, so regenerating replaces the
     ///   contents in place and keeps every reference to them.
     /// </summary>

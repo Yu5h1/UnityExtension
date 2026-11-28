@@ -1,0 +1,19 @@
+{
+    "name": "Yu5h1Lib.AssetIO.Editor",
+    "rootNamespace": "Yu5h1Lib.EditorExtension",
+    "references": [
+        "Yu5h1Lib.Animation",
+        "Yu5h1Lib.Animation.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
