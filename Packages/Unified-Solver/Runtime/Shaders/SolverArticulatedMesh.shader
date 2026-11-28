@@ -11,6 +11,10 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
         _Metallic ("Metallic", Range(0, 1)) = 0
         _Smoothness ("Smoothness", Range(0, 1)) = 0.5
         _SpecularStrength ("Specular Strength", Range(0, 4)) = 1
+        // How dark the side turned away from a light gets. 1 is plain
+        // Lambert, 0.5 is Half-Lambert, 0 lights every side evenly, as the
+        // camera-facing particle fish are lit.
+        _ShadeStrength ("Shade Strength", Range(0, 1)) = 1
         _EnvironmentReflections ("Environment Reflections", Float) = 1
         _AlphaClip ("Alpha Clip", Float) = 0
         _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
@@ -65,6 +69,7 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
         half _Metallic;
         half _Smoothness;
         half _SpecularStrength;
+        half _ShadeStrength;
         half _EnvironmentReflections;
         half _AlphaClip;
         half _Cutoff;
@@ -326,12 +331,13 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
         }
         ENDHLSL
 
-        // Main light only, Blinn-Phong instead of GGX, ambient from the probe
-        // per vertex, one cube sample for reflections and no shadow lookup.
-        // That is about the cheapest model that still reads as the particle
-        // fish's URP Particles/Lit: same maps, same metallic/smoothness
-        // meaning, a highlight that moves with the light. Additional lights
-        // are deliberately ignored; a school is hundreds of instances.
+        // Blinn-Phong instead of GGX, ambient from the probe per vertex, one
+        // cube sample for reflections and no shadow lookup. That is about the
+        // cheapest model that still reads as the particle fish's URP
+        // Particles/Lit: same maps, same metallic/smoothness meaning, a
+        // highlight that moves with the light. Additional lights are summed
+        // per pixel without shadows, because at night they are most of the
+        // light a school receives.
         Pass
         {
             Name "ForwardLit"
@@ -348,6 +354,10 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
             #pragma shader_feature_local_fragment _ALPHATEST_ON
             #pragma shader_feature_local_fragment _ENVIRONMENTREFLECTIONS_OFF
             #pragma multi_compile_fog
+            // Additional lights: per-object lists in Forward, the cluster
+            // loop in Forward+. Same keywords URP's own Lit shaders use.
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -467,8 +477,12 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                         i.positionWS);
                 half3 lightDirWS = _MainLightPosition.xyz;
                 half3 lightColor = _MainLightColor.rgb;
-                half NdotL = saturate(
-                    dot(normalWS, lightDirWS));
+                half mainNdotLRaw = dot(normalWS, lightDirWS);
+                half NdotL = saturate(mainNdotLRaw);
+                // Diffuse only. The highlight keeps the plain NdotL, or a
+                // softened back would catch a highlight it cannot see.
+                half mainDiffuse = saturate(
+                    lerp(1.0, mainNdotLRaw, _ShadeStrength));
 
                 half3 diffuseColor =
                     albedo * (1.0 - 0.96 * metallic);
@@ -497,10 +511,58 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
 
                 half3 color =
                     diffuseColor *
-                        (i.ambient + lightColor * NdotL) +
+                        (i.ambient + lightColor * mainDiffuse) +
                     specularColor *
                         lightColor *
                         (specular * NdotL * _SpecularStrength);
+
+                // Point and spot lights, such as the fire that lights the
+                // school at night. Without them the fish only saw the moon and
+                // read far darker than the particle fish beside them, whose
+                // URP Particles/Lit does take these lights. Same diffuse and
+                // highlight as the main light, without shadows.
+            #if defined(_ADDITIONAL_LIGHTS) || \
+                defined(_ADDITIONAL_LIGHTS_VERTEX) || \
+                defined(_CLUSTER_LIGHT_LOOP)
+                {
+                    // LIGHT_LOOP_BEGIN reads inputData in Forward+.
+                    InputData inputData = (InputData)0;
+                    inputData.positionWS = i.positionWS;
+                    inputData.normalizedScreenSpaceUV =
+                        GetNormalizedScreenSpaceUV(i.positionCS);
+
+                    uint lightsCount = GetAdditionalLightsCount();
+                    LIGHT_LOOP_BEGIN(lightsCount)
+                        Light light = GetAdditionalLight(
+                            lightIndex,
+                            i.positionWS);
+                        half3 addColor =
+                            light.color *
+                            light.distanceAttenuation;
+                        half addNdotLRaw =
+                            dot(normalWS, light.direction);
+                        half addNdotL = saturate(addNdotLRaw);
+                        half addDiffuse = saturate(
+                            lerp(1.0, addNdotLRaw, _ShadeStrength));
+                        float addNdotH = saturate(
+                            dot(
+                                (float3)normalWS,
+                                SafeNormalize(
+                                    (float3)light.direction +
+                                    (float3)viewDirWS)));
+                        half addSpecular = (half)(
+                            pow(addNdotH, specularPower) *
+                            (specularPower + 8.0) *
+                            0.125);
+                        color +=
+                            addColor *
+                            (diffuseColor * addDiffuse +
+                             specularColor *
+                                 (addSpecular * addNdotL *
+                                  _SpecularStrength));
+                    LIGHT_LOOP_END
+                }
+            #endif
 
             #if !defined(_ENVIRONMENTREFLECTIONS_OFF)
                 // The global sky cube rather than per-object probes: the whole
