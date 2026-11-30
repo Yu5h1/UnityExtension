@@ -29,6 +29,10 @@ namespace Yu5h1Lib
 
         private readonly List<GameObject> _instances = new List<GameObject>();
 
+        // Parent each instance had when the pool collected it; restored on Recycle so a spawner
+        // that re-parents an instance (e.g. SpawnPoolProxy.parent) does not keep it after recycling.
+        private readonly Dictionary<GameObject, Transform> _homeParents = new Dictionary<GameObject, Transform>();
+
         /// <summary>Total instances managed by this pool (active + inactive).</summary>
         public int Capacity => _instances.Count;
 
@@ -62,9 +66,15 @@ namespace Yu5h1Lib
                 }
             }
 
-            // Force all collected instances inactive at startup.
+            // Force all collected instances inactive at startup and remember where they live.
+            _homeParents.Clear();
             for (int i = 0; i < _instances.Count; i++)
-                if (_instances[i] != null) _instances[i].SetActive(false);
+            {
+                var inst = _instances[i];
+                if (inst == null) continue;
+                _homeParents[inst] = inst.transform.parent;
+                inst.SetActive(false);
+            }
 
             SpawnPoolRegistry.Register(this);
         }
@@ -93,13 +103,16 @@ namespace Yu5h1Lib
         }
 
         /// <summary>
-        /// Return an instance to the pool by deactivating it.
-        /// Safe to call on an already-inactive instance (no-op).
+        /// Return an instance to the pool by deactivating it and moving it back under its original parent.
+        /// Safe to call on an already-inactive instance.
         /// </summary>
         public void Recycle(GameObject instance)
         {
-            if (instance != null && instance.activeSelf)
+            if (instance == null) return;
+            if (instance.activeSelf)
                 instance.SetActive(false);
+            if (_homeParents.TryGetValue(instance, out var home) && instance.transform.parent != home)
+                instance.transform.SetParent(home, true);
         }
     }
 }
