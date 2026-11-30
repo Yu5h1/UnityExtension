@@ -22,6 +22,12 @@ namespace Yu5h1Lib
         [SerializeField] private Optional<float> PositionX;
         [SerializeField] private Optional<float> PositionY;
         [SerializeField] private Optional<float> PositionZ;
+        [Tooltip("Follow the target's X position. Off = keep this object's own world X.")]
+        [SerializeField] private bool followPositionX = true;
+        [Tooltip("Follow the target's Y position. Off = keep this object's own world Y.")]
+        [SerializeField] private bool followPositionY = true;
+        [Tooltip("Follow the target's Z position. Off = keep this object's own world Z.")]
+        [SerializeField] private bool followPositionZ = true;
 
         [Header("Look At")]
         [Tooltip("Which face of this object points toward the look target. none = disabled.")]
@@ -86,6 +92,9 @@ namespace Yu5h1Lib
             
             Vector3 targetPos = target.TransformPoint(offset);
             Vector3 current = transform.position;
+            if (!followPositionX) targetPos.x = current.x;
+            if (!followPositionY) targetPos.y = current.y;
+            if (!followPositionZ) targetPos.z = current.z;
 
             if (_locomotor != null)
             {
