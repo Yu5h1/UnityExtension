@@ -111,10 +111,7 @@ namespace Yu5h1Lib
             }
             return false;
         }
-        private void OnDisable()
-        {
-            particleSystem.ClearTriggerList();
-        }
+        public void ClearTriggerList() => particleSystem.ClearTriggerList();
         #endregion
     }
 }
