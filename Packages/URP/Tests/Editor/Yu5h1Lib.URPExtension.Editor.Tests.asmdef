@@ -1,0 +1,27 @@
+{
+    "name": "Yu5h1Lib.URPExtension.Editor.Tests",
+    "rootNamespace": "Yu5h1Lib.Tests",
+    "references": [
+        "com.yu5h1.URPExtension",
+        "Yu5h1Lib.Common",
+        "Unity.RenderPipelines.Core.Runtime",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll",
+        "Yu5h1Lib.Runtime.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
