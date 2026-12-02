@@ -730,10 +730,11 @@ namespace Yu5h1Lib.UnifiedSolver
             }
 
             Material source = _activeRenderProfile.sourceMaterial;
-            int sourceId = source != null
-                ? source.GetInstanceID()
-                : 0;
-            int profileId = _activeRenderProfile.GetInstanceID();
+            UnityEngine.EntityId sourceId = source != null
+                ? source.GetEntityId()
+                : UnityEngine.EntityId.None;
+            UnityEngine.EntityId profileId =
+                _activeRenderProfile.GetEntityId();
 
             for (int i = 0; i < stream.length; i++)
             {
@@ -750,7 +751,7 @@ namespace Yu5h1Lib.UnifiedSolver
 
                 // The profile itself changed, possibly to another material
                 // or shader: drop the copy and let the next draw rebuild it.
-                if (change.instanceId == profileId)
+                if (ChangedAssetId(change) == profileId)
                 {
                     DestroyRuntimeMaterial();
                     return;
@@ -758,13 +759,27 @@ namespace Yu5h1Lib.UnifiedSolver
 
                 // The material changed: update the copy in place, so the
                 // object being drawn stays the same one.
-                if (sourceId != 0 &&
-                    change.instanceId == sourceId)
+                if (sourceId != UnityEngine.EntityId.None &&
+                    ChangedAssetId(change) == sourceId)
                 {
                     ResyncRuntimeMaterial(source);
                     return;
                 }
             }
+        }
+
+        // The event's id field was renamed by 6000.6 (the exact version is
+        // unverified): instanceId is an error there and entityId does not
+        // exist in 6000.3. Object.GetEntityId()
+        // exists in both, and 6000.3's EntityId converts from int.
+        static UnityEngine.EntityId ChangedAssetId(
+            in UnityEditor.ChangeAssetObjectPropertiesEventArgs change)
+        {
+#if UNITY_6000_6_OR_NEWER
+            return change.entityId;
+#else
+            return change.instanceId;
+#endif
         }
 
         void ResyncRuntimeMaterial(Material source)
