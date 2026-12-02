@@ -53,6 +53,9 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
         // Which end of the supplied mesh is the head. Nothing in the geometry
         // says, so it has to be told.
         float _MeshFlipForward;
+        // URP rendering layers of this draw, from the Render Profile. Read
+        // instead of unity_RenderingLayer, which this draw call cannot set.
+        uint _SolverRenderingLayerMask;
 
         TEXTURE2D(_BaseMap);
         SAMPLER(sampler_BaseMap);
@@ -358,6 +361,7 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
             // loop in Forward+. Same keywords URP's own Lit shaders use.
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile _ _LIGHT_LAYERS
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -477,6 +481,16 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                         i.positionWS);
                 half3 lightDirWS = _MainLightPosition.xyz;
                 half3 lightColor = _MainLightColor.rgb;
+            #if defined(_LIGHT_LAYERS)
+                // Same test as URP Lit: a light on none of this body's
+                // rendering layers adds neither diffuse nor highlight.
+                if (!IsMatchingLightLayer(
+                        _MainLightLayerMask,
+                        _SolverRenderingLayerMask))
+                {
+                    lightColor = 0;
+                }
+            #endif
                 half mainNdotLRaw = dot(normalWS, lightDirWS);
                 half NdotL = saturate(mainNdotLRaw);
                 // Diffuse only. The highlight keeps the plain NdotL, or a
@@ -539,6 +553,14 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                         half3 addColor =
                             light.color *
                             light.distanceAttenuation;
+                    #if defined(_LIGHT_LAYERS)
+                        if (!IsMatchingLightLayer(
+                                light.layerMask,
+                                _SolverRenderingLayerMask))
+                        {
+                            addColor = 0;
+                        }
+                    #endif
                         half addNdotLRaw =
                             dot(normalWS, light.direction);
                         half addNdotL = saturate(addNdotLRaw);

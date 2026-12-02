@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 - `SolverLayerBoxCollider`: a box collider with a `Collide With` layer mask. A particle's layer is the layer of the GameObject of the body that owns it (emitter, or cloth/rope beside `SolverClothParticles`/`SolverRopeParticles`); particles of a layer left out of the mask pass through, the rest are pushed and carried along with the box. Runs once per FixedUpdate after the solver's step. The layer of every particle is kept in a package-owned buffer (`SolverParticleLayers`) that `Respawn`/`Park`/`ResetToRest` do not touch.
+- `SolverRenderProfile.renderingLayerMask` (default: the Default layer): with Light Layers on in the URP asset, a body is lit only by lights whose Rendering Layers share a bit with it. Articulated bodies are filtered in `SolverArticulatedMesh.shader` (main and additional lights; the mask reaches the shader through the property block as `_SolverRenderingLayerMask`, because `DrawMeshInstancedProcedural` cannot set a rendering layer). Rigid and hull bodies pass the mask in `RenderParams`, and their own material does the test. Ambient, reflections and shadow casting are not filtered.
 
 ## [0.1.0] - 2026-07-28
 

@@ -140,6 +140,8 @@ namespace Yu5h1Lib.UnifiedSolver
                             : ShadowCastingMode.Off,
                     receiveShadows =
                         renderProfile.receiveShadows,
+                    renderingLayerMask =
+                        renderProfile.renderingLayerMask.value,
                     layer = gameObject.layer
                 };
 
@@ -447,6 +449,12 @@ namespace Yu5h1Lib.UnifiedSolver
                     AxisComponent(
                         meshBounds.size,
                         renderProfile.forwardAxis)));
+            // The articulated shader filters URP light layers by this rather
+            // than by unity_RenderingLayer: DrawMeshInstancedProcedural takes
+            // no rendering layer mask, so the per-draw value is not ours to set.
+            _properties.SetInteger(
+                "_SolverRenderingLayerMask",
+                unchecked((int)renderProfile.renderingLayerMask.value));
 
             Graphics.DrawMeshInstancedProcedural(
                 mesh,
