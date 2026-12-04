@@ -26,8 +26,8 @@ extracted into the temp folder (the declared version when shipped, else the newe
 the generic references. Package sources are never modified; everything is built in a temp folder.
 Editors: without --editors, the versions of the consumer projects (those with that generated csproj, or whose
 Packages/manifest.json lists the asmdef's package) that are installed here; versions not installed are named in a
-note. Editors are <editors root>/<version>/Editor (--editors-root, else the UNITY_EDITORS_ROOT environment variable);
-projects are the folders under the projects root (--projects-root, else UNITY_PROJECTS_ROOT). See unity_paths.py.
+note. Editors are <editors root>/<version>/Editor and projects are the folders under the projects root; both roots come
+from --editors-root / --projects-root, else from Tools/agent/unity_paths.local.json. See unity_paths.py.
 Exit code: 0 when every editor compiled without errors, 1 otherwise, 2 for a setup problem.
 """
 import argparse
@@ -403,18 +403,18 @@ def main(argv=None):
     parser.add_argument("--reference-project", action="append", default=[],
                         help="consumer Unity project whose generated csproj supplies references; default: every project under the projects root")
     parser.add_argument("--editors-root", help=f"folder holding <version>/Editor/Unity.exe; "
-                        f"default: the {unity_paths.EDITORS_ROOT_ENV} environment variable")
+                        "default: editorsRoot in unity_paths.local.json")
     parser.add_argument("--projects-root", help=f"folder holding the consumer Unity projects; "
-                        f"default: the {unity_paths.PROJECTS_ROOT_ENV} environment variable")
+                        "default: projectsRoot in unity_paths.local.json")
     parser.add_argument("--define", action="append", default=[])
     parser.add_argument("--keep", action="store_true", help="keep the temp build folder")
     args = parser.parse_args(argv)
     unity_paths.set_overrides(args.editors_root, args.projects_root)
     if not unity_paths.editor_roots():
-        print(f"no editors root: set {unity_paths.EDITORS_ROOT_ENV} or pass --editors-root", file=sys.stderr)
+        print(unity_paths.missing_setting_message(unity_paths.EDITORS), file=sys.stderr)
         return 2
     if not args.reference_project and not unity_paths.project_roots():
-        print(f"no projects root: set {unity_paths.PROJECTS_ROOT_ENV}, or pass --projects-root or --reference-project",
+        print(unity_paths.missing_setting_message(unity_paths.PROJECTS) + " (or pass --reference-project)",
               file=sys.stderr)
         return 2
 

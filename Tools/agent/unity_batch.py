@@ -5,7 +5,7 @@ Usage:
                         [--editors-root DIR | --editor Unity.exe] [-- extra Unity args]
 
 - The editor comes from ProjectSettings/ProjectVersion.txt, found as <editor root>/<version>/Editor/Unity.exe
-  under --editors-root, else the UNITY_EDITORS_ROOT environment variable; --editor names a Unity.exe directly.
+  under --editors-root, else editorsRoot in Tools/agent/unity_paths.local.json; --editor names a Unity.exe directly.
 - Refuses to start when the project is already open in an editor: an open editor holds
   Temp/UnityLockfile locked. A lockfile nobody holds is a leftover (Unity leaves it when batchmode
   exits on compile errors); the runner deletes it, prints one line saying so, and continues.
@@ -99,7 +99,7 @@ def main(argv=None):
     parser.add_argument("--log-dir")
     parser.add_argument("--editor", help="Unity.exe to use instead of the project's version")
     parser.add_argument("--editors-root", help=f"folder holding <version>/Editor/Unity.exe; "
-                        f"default: the {unity_paths.EDITORS_ROOT_ENV} environment variable")
+                        "default: editorsRoot in unity_paths.local.json")
     args = parser.parse_args(argv)
     unity_paths.set_overrides(editors_root=args.editors_root)
 

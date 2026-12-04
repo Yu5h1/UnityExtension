@@ -12,24 +12,19 @@ tools is [Agent 在 Unity 的工作效率](../../../Documentation/資料驅動�
 
 ## Projects and editors
 
-The agent tools hard-code no editor or project path. They read two environment variables, and the
-matching command-line argument wins over each:
+The agent tools hard-code no editor or project path. Each root comes from a command-line argument,
+else from `Tools/agent/unity_paths.local.json`, one per machine and git-ignored:
 
-| Variable | Argument | Points to |
+| Local file key | Argument | Points to |
 |---|---|---|
-| `UNITY_EDITORS_ROOT` | `--editors-root` | the folder holding one `<version>\Editor\Unity.exe` per installed editor (the install folder set in Unity Hub) |
-| `UNITY_PROJECTS_ROOT` | `--projects-root` | the folder holding the Unity projects; `unity_compile.py` scans it for consumer projects |
+| `editorsRoot` | `--editors-root` | the folder holding one `<version>\Editor\Unity.exe` per installed editor (the install folder set in Unity Hub) |
+| `projectsRoot` | `--projects-root` | the folder holding the Unity projects; `unity_compile.py` scans it for consumer projects |
 
-`unity_batch.py` also takes `--editor <Unity.exe>` for one run. When neither the argument nor the
-variable is set, or the project's version is not under the editors root, the tools stop and name the
-variable and the version. The user sets them once, user scope, in PowerShell (example values):
-
-```powershell
-[Environment]::SetEnvironmentVariable('UNITY_EDITORS_ROOT', 'W:\Program Files\Unity', 'User')
-[Environment]::SetEnvironmentVariable('UNITY_PROJECTS_ROOT', 'W:\UnityProjects', 'User')
-```
-
-Setting them is a persistent change: leave it to the user. For a one-off run, pass the arguments.
+`unity_batch.py` also takes `--editor <Unity.exe>` and `unity_compile.py` `--reference-project
+<project>` for one run. A key may hold a list of folders. On a new machine, copy
+`Tools/agent/unity_paths.example.json` to `unity_paths.local.json` beside it and fill in both roots.
+When a setting is missing, or the project's version is not under the editors root, the tools stop
+and name the setting, the version and the file to fill in. Environment variables are not read.
 `python Tools/agent/unity_paths.py` prints the installed editors and every project with its version
 and whether that editor is installed; use it instead of a list in this file.
 
@@ -161,7 +156,7 @@ and an event channel path, as in `events[].path`, when one of its listeners is o
 | wiring check on player builds (`Yu5h1Lib.EditorExtension.WiringBuildCheck`, common Editor) | available, on by default | Runs by itself on every player build; off with Preferences > Yu5h1Lib Settings > CI/CD > Wiring report on build (EditorPrefs `Wiring_report_on_build`). Never fails the build. Logs `[WiringBuildCheck]` with connection counts and what changed since the previous build of the platform, and a warning listing each newly broken connection (`missing` reference, broken listener, missing script). Files in `<project>/Library/Yu5h1Lib/BuildWiring/<platform>/`: `wiring.txt` (one sorted line per connection of every scene in the build, starting with the scene path), `wiring.previous.txt`, `export.json` (ObjectExport of the scenes the latest build processed). Unity's incremental build skips unchanged scenes, so their lines are carried over from the previous build; lines of scenes left out of the build are dropped. Only build scenes are covered, not prefabs or assets loaded from code. Design: [建置時比對](../../../Documentation/資料驅動的Agent翻譯器.md#建置時比對) |
 | GUID／asset index and reverse lookup (`Tools/agent/unity_guid.py`) | available | `python Tools/agent/unity_guid.py <project> find <guid>`, `guid <asset-path>` or `refs <guid-or-path>` (`--cache` adds Library/PackageCache, `--json` for JSON); a GUID given to `refs` must belong to an asset in the index (Library/PackageCache only with `--cache`), otherwise it is not found; exit 0 = found, 1 = not found, 2 = not a Unity project or bad arguments. Covers Assets, embedded and `file:` packages; reads only `.meta` guid lines and GUID strings |
 | batchmode runner (`Tools/agent/unity_batch.py`) | available | `python Tools/agent/unity_batch.py <project> [--method Ns.Class.Method] [--timeout 600] [-- <Unity args>]`; exit 2 = refused (an editor holds the project's lockfile, or the editor is missing), 124 = timed out; a lockfile no editor holds is deleted with one `removed stale Temp/UnityLockfile` line and the run continues; otherwise Unity's exit code. With `-runTests` among the Unity args it omits `-quit`, writes `<stamp>-tests.xml` beside the log (unless `-testResults` is given), prints the totals and failed tests, and exits 0 = all passed, 1 = a test failed, 3 = Unity error (run error, compile errors, no result file, or no test ran — a wrong `-assemblyNames` or filter would otherwise look like a pass) |
-| editor and project locations (`Tools/agent/unity_paths.py`) | available | `python Tools/agent/unity_paths.py [--editors-root DIR] [--projects-root DIR]` lists the installed editors and each project's version; `unity_batch.py` and `unity_compile.py` import it. Reads only `UNITY_EDITORS_ROOT` / `UNITY_PROJECTS_ROOT` or the arguments (several roots separated by `;`); see [Projects and editors](#projects-and-editors) |
+| editor and project locations (`Tools/agent/unity_paths.py`) | available | `python Tools/agent/unity_paths.py [--editors-root DIR] [--projects-root DIR]` lists the installed editors and each project's version; `unity_batch.py` and `unity_compile.py` import it. Reads only the arguments, else `Tools/agent/unity_paths.local.json` (copy `unity_paths.example.json`); see [Projects and editors](#projects-and-editors) |
 | Addressables content build (`Yu5h1Lib.EditorExtension.AddressablesContentBuild`, `com.yu5h1.addressables` Editor) | available | Closed project: `python Tools/agent/unity_batch.py <project> --method Yu5h1Lib.EditorExtension.AddressablesContentBuild.Run` (exit 0 built, 1 build error, 2 no Addressables settings). Open project over unityMCP: `execute_code` → `return Yu5h1Lib.EditorExtension.AddressablesContentBuild.Build();` (empty string = built). Call it instead of `AddressableAssetSettings.BuildPlayerContent`: it first marks Addressables' one-time 'Debug Build Layout' question as answered, a modal dialog that otherwise stops the editor and every unityMCP call until a person answers (Yu5h1LibTest 2026-10-23). Logs each bundle with its group |
 | Addressables WebGL probe (`Tools/agent/unity_addressables_webgl.py`) | available | `python Tools/agent/unity_addressables_webgl.py "<projects root>\Yu5h1Lib Test"`; approved long build and temporary Player Settings changes required. Uses the existing remote test setup and AddressablesContentBuild; backs up/restores Player/User/Addressables settings. Isolated output and backup beside the project; starts no server. Browser procedure: [loader-handler, WebGL probe](../loader-handler.md#webgl-probe) |
 | compile check without Unity (`Tools/agent/unity_compile.py`) | available | `python Tools/agent/unity_compile.py <X.asmdef> [--editors <v1>,<v2>] [--editors-root DIR] [--projects-root DIR] [--reference-project <project>] [--define S]`; exit 1 = an editor failed. Without `--editors` it checks the installed editors of the projects that use the asmdef (generated csproj) or its package (`Packages/manifest.json`), else every installed editor. A `WARNING: … looks stale` line means the consumer csproj it used lists other source files or project references than the asmdef has now (it names the counts and files and the project to regenerate in); the compile still runs on the current sources, but references and defines may be old. Referenced asmdefs are found under `UnityExtension/Packages` and `Unity/Core` and compiled first; a reference found in neither is looked up in the packages that editor ships, following the referencing package's `package.json` dependencies (`Data/Resources/PackageManager/BuiltInPackages/<name>`, else `…/Editor/<name>-<version>.tgz` extracted to the temp folder; the declared version when shipped, else the newest), compiled from source with the generic set and named in a note, their `precompiledReferences` (such as `nunit.framework.dll`) taken from the same packages; an asmdef that references a TestRunner assembly or `nunit.framework.dll` also gets the test framework, which Unity puts in every project without a package declaring it; one found nowhere stays a `not found` note |
