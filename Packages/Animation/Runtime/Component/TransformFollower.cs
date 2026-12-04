@@ -15,6 +15,7 @@ namespace Yu5h1Lib
     public class TransformFollower : MonoBehaviour
     {
         public enum UpdateMode { Update, LateUpdate, FixedUpdate }
+        public enum PositionSmoothing { Lerp, SmoothDamp }
 
         [Header("Target")]
         [SerializeField] public Transform target;
@@ -49,6 +50,13 @@ namespace Yu5h1Lib
         [Header("Smoothing")]
         [Tooltip("Position lerp speed. 0 = snap. Higher = faster follow.")]
         [SerializeField, Min(0f)] private float positionLerpSpeed = 0f;
+        [Tooltip("Lerp = exponential follow by Position Lerp Speed (0 = snap). SmoothDamp = Vector3.SmoothDamp with Position Smooth Time: eases in from rest and slows into the target.")]
+        [SerializeField] private PositionSmoothing positionSmoothing = PositionSmoothing.Lerp;
+        [Tooltip("SmoothDamp only: roughly the time to reach the target, in seconds.")]
+        [SerializeField, Min(0.01f)] private float positionSmoothTime = 0.3f;
+        [Tooltip("SmoothDamp only: speed cap in m/s. Infinity = no cap.")]
+        [SerializeField, Min(0f)] private float positionMaxSpeed = Mathf.Infinity;
+        private Vector3 _positionVelocity;
         [Tooltip("Rotation lerp speed. 0 = snap. Higher = faster follow.")]
         [SerializeField, Min(0f)] private float rotationLerpSpeed = 0f;
 
@@ -65,8 +73,12 @@ namespace Yu5h1Lib
         [SerializeField] private UpdateMode updateMode = UpdateMode.LateUpdate;
 
         public Transform Target { get => target; set => target = value; }
+        public PositionSmoothing Smoothing { get => positionSmoothing; set => positionSmoothing = value; }
+        public float PositionSmoothTime { get => positionSmoothTime; set => positionSmoothTime = Mathf.Max(0.01f, value); }
 
         private void Awake() => _locomotor = locomotorBehaviour as ILocomotor;
+
+        private void OnEnable() => _positionVelocity = Vector3.zero;
 
         private void OnValidate()
         {
@@ -107,9 +119,13 @@ namespace Yu5h1Lib
             }
             else
             {
-                transform.position = positionLerpSpeed <= 0f
-                    ? targetPos
-                    : Vector3.Lerp(current, targetPos, 1f - Mathf.Exp(-positionLerpSpeed * dt));
+                if (positionSmoothing == PositionSmoothing.SmoothDamp)
+                    transform.position = Vector3.SmoothDamp(current, targetPos, ref _positionVelocity,
+                        positionSmoothTime, positionMaxSpeed, dt);
+                else
+                    transform.position = positionLerpSpeed <= 0f
+                        ? targetPos
+                        : Vector3.Lerp(current, targetPos, 1f - Mathf.Exp(-positionLerpSpeed * dt));
             }
 
             // --- Rotation: follow target axes ---
