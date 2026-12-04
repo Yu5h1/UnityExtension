@@ -1,7 +1,7 @@
 """Compile a Unity assembly definition against installed editors, without opening Unity.
 
 Usage:
-  python unity_compile.py <path/to/X.asmdef> [--editors 6000.3.9f1,6000.6.0f1]
+  python unity_compile.py <path/to/X.asmdef> [--editors 6000.3.9f1,6000.6.10f1] [--editors-root DIR] [--projects-root DIR]
                           [--reference-project <unity project> ...] [--define SYMBOL ...] [--keep]
 
 For each editor the tool compiles the asmdef's *current* source files in a throwaway SDK-style project
@@ -9,8 +9,8 @@ For each editor the tool compiles the asmdef's *current* source files in a throw
 
 1. A consumer project on that editor version that has Unity's generated `<AssemblyName>.csproj` in its root
    (written when Unity syncs IDE projects). Its HintPaths and DefineConstants are exactly what Unity uses
-   for that assembly in that project, so the check matches Unity. Found automatically under W:/UnityProject,
-   or named with --reference-project. The csproj is only as fresh as Unity's last IDE sync: when its source
+   for that assembly in that project, so the check matches Unity. Found automatically among this machine's
+   projects (the projects root, see below), or named with --reference-project. The csproj is only as fresh as Unity's last IDE sync: when its source
    files or project references differ from the asmdef's current ones, the tool prints a warning and compiles
    anyway.
 2. Otherwise a generic set: every DLL in the editor's Data/Managed/UnityEngine (Unity references UnityEditor
@@ -24,6 +24,10 @@ that editor ships, following the referencing package's package.json dependencies
 Data/Resources/PackageManager/BuiltInPackages/<name> folder, else Data/Resources/PackageManager/Editor/<name>-<version>.tgz
 extracted into the temp folder (the declared version when shipped, else the newest), and compiled from source with
 the generic references. Package sources are never modified; everything is built in a temp folder.
+Editors: without --editors, the versions of the consumer projects (those with that generated csproj, or whose
+Packages/manifest.json lists the asmdef's package) that are installed here; versions not installed are named in a
+note. Editors are <editors root>/<version>/Editor (--editors-root, else the UNITY_EDITORS_ROOT environment variable);
+projects are the folders under the projects root (--projects-root, else UNITY_PROJECTS_ROOT). See unity_paths.py.
 Exit code: 0 when every editor compiled without errors, 1 otherwise, 2 for a setup problem.
 """
 import argparse
@@ -37,8 +41,8 @@ import sys
 import tarfile
 import tempfile
 
-HUB_EDITORS = r"C:\Program Files\Unity\Hub\Editor"
-PROJECTS_ROOT = r"W:\UnityProject"
+import unity_paths
+from unity_paths import project_version
 EXTENSION_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 PACKAGES = os.path.join(EXTENSION_ROOT, "Packages")
 # Where referenced asmdefs are looked up, in order; the first asmdef with a given name wins.
@@ -186,13 +190,36 @@ def sources(asmdef):
     return sorted(result)
 
 
-def project_version(project):
-    try:
-        with open(os.path.join(project, "ProjectSettings", "ProjectVersion.txt"), encoding="utf-8") as f:
-            m = re.search(r"m_EditorVersion:\s*(\S+)", f.read())
-        return m.group(1) if m else None
-    except OSError:
-        return None
+def package_name(asmdef_path):
+    """Name in the package.json of the package that holds this asmdef, else None."""
+    folder = os.path.dirname(os.path.abspath(asmdef_path))
+    while True:
+        try:
+            with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
+                return json.load(f).get("name")
+        except (OSError, ValueError):
+            pass
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+
+
+def consumer_versions(assembly, package, candidates):
+    """Editor versions of the projects that compile this assembly or list its package, sorted."""
+    versions = set()
+    for project in candidates:
+        uses = os.path.isfile(os.path.join(project, assembly + ".csproj"))
+        if not uses and package:
+            try:
+                with open(os.path.join(project, "Packages", "manifest.json"), encoding="utf-8") as f:
+                    uses = package in (json.load(f).get("dependencies") or {})
+            except (OSError, ValueError):
+                pass
+        version = project_version(project) if uses else None
+        if version:
+            versions.add(version)
+    return sorted(versions)
 
 
 def find_generated(assembly, version, candidates):
@@ -371,27 +398,56 @@ def build(asmdef, ctx, built):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("asmdef")
-    parser.add_argument("--editors", default="6000.3.9f1,6000.6.0f1")
+    parser.add_argument("--editors", help="comma-separated editor versions; default: the installed versions of "
+                        "the projects that use this assembly or its package")
     parser.add_argument("--reference-project", action="append", default=[],
-                        help="consumer Unity project whose generated csproj supplies references; default: all under W:/UnityProject")
+                        help="consumer Unity project whose generated csproj supplies references; default: every project under the projects root")
+    parser.add_argument("--editors-root", help=f"folder holding <version>/Editor/Unity.exe; "
+                        f"default: the {unity_paths.EDITORS_ROOT_ENV} environment variable")
+    parser.add_argument("--projects-root", help=f"folder holding the consumer Unity projects; "
+                        f"default: the {unity_paths.PROJECTS_ROOT_ENV} environment variable")
     parser.add_argument("--define", action="append", default=[])
     parser.add_argument("--keep", action="store_true", help="keep the temp build folder")
     args = parser.parse_args(argv)
+    unity_paths.set_overrides(args.editors_root, args.projects_root)
+    if not unity_paths.editor_roots():
+        print(f"no editors root: set {unity_paths.EDITORS_ROOT_ENV} or pass --editors-root", file=sys.stderr)
+        return 2
+    if not args.reference_project and not unity_paths.project_roots():
+        print(f"no projects root: set {unity_paths.PROJECTS_ROOT_ENV}, or pass --projects-root or --reference-project",
+              file=sys.stderr)
+        return 2
 
     if shutil.which("dotnet") is None:
         print("dotnet SDK not found", file=sys.stderr)
         return 2
     candidates = [os.path.abspath(p) for p in args.reference_project] or \
-        sorted(p for p in glob.glob(os.path.join(PROJECTS_ROOT, "*")) if os.path.isdir(os.path.join(p, "Assets")))
+        unity_paths.projects()
     target = load_asmdef(args.asmdef)
+    if args.editors:
+        versions = [v.strip() for v in args.editors.split(",") if v.strip()]
+    else:
+        installed = set(unity_paths.installed_versions())
+        used = consumer_versions(target["name"], package_name(args.asmdef), candidates)
+        versions = [v for v in used if v in installed]
+        missing = [v for v in used if v not in installed]
+        if missing:
+            print(f"note: projects using {target['name']} are also on {', '.join(missing)}, not installed here")
+        if not versions:
+            versions = sorted(installed)
+            print(f"note: no installed editor matches a project that uses {target['name']}; "
+                  f"checking every installed editor: {', '.join(versions) or 'none'}")
+        if not versions:
+            print(f"no Unity editor found: {unity_paths.editors_setting()}", file=sys.stderr)
+            return 2
     index = asmdef_index()
     work = tempfile.mkdtemp(prefix="unity_compile_")
     failed = False
     try:
-        for version in [v.strip() for v in args.editors.split(",") if v.strip()]:
-            editor_dir = os.path.join(HUB_EDITORS, version, "Editor")
-            if not os.path.isdir(editor_dir):
-                print(f"[{version}] editor not installed: {editor_dir}")
+        for version in versions:
+            editor_dir = unity_paths.editor_dir(version)
+            if not editor_dir:
+                print(f"[{version}] {unity_paths.missing_editor_message(version)}")
                 failed = True
                 continue
             ctx = {"version": version, "editor_dir": editor_dir, "candidates": candidates, "index": dict(index),

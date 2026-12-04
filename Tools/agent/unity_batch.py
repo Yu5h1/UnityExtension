@@ -1,10 +1,11 @@
 """Run a Unity project in batchmode with the project's own editor.
 
 Usage:
-  python unity_batch.py <project> [--method Namespace.Class.Method] [--timeout 600] [--log-dir DIR] [-- extra Unity args]
+  python unity_batch.py <project> [--method Namespace.Class.Method] [--timeout 600] [--log-dir DIR]
+                        [--editors-root DIR | --editor Unity.exe] [-- extra Unity args]
 
-- The editor comes from ProjectSettings/ProjectVersion.txt (C:/Program Files/Unity/Hub/Editor/<version>);
-  --editor overrides it.
+- The editor comes from ProjectSettings/ProjectVersion.txt, found as <editor root>/<version>/Editor/Unity.exe
+  under --editors-root, else the UNITY_EDITORS_ROOT environment variable; --editor names a Unity.exe directly.
 - Refuses to start when the project is already open in an editor: an open editor holds
   Temp/UnityLockfile locked. A lockfile nobody holds is a leftover (Unity leaves it when batchmode
   exits on compile errors); the runner deletes it, prints one line saying so, and continues.
@@ -29,7 +30,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-HUB_EDITORS = r"C:\Program Files\Unity\Hub\Editor"
+import unity_paths
 
 
 def editor_for(project):
@@ -37,7 +38,7 @@ def editor_for(project):
     with open(version_file, encoding="utf-8") as f:
         m = re.search(r"m_EditorVersion:\s*(\S+)", f.read())
     version = m.group(1)
-    return version, os.path.join(HUB_EDITORS, version, "Editor", "Unity.exe")
+    return version, unity_paths.editor_exe(version)
 
 
 def kill_tree(pid):
@@ -97,7 +98,10 @@ def main(argv=None):
     parser.add_argument("--timeout", type=int, default=600, help="seconds, default 600")
     parser.add_argument("--log-dir")
     parser.add_argument("--editor", help="Unity.exe to use instead of the project's version")
+    parser.add_argument("--editors-root", help=f"folder holding <version>/Editor/Unity.exe; "
+                        f"default: the {unity_paths.EDITORS_ROOT_ENV} environment variable")
     args = parser.parse_args(argv)
+    unity_paths.set_overrides(editors_root=args.editors_root)
 
     project = os.path.abspath(args.project)
     if not os.path.isdir(os.path.join(project, "Assets")):
@@ -117,8 +121,9 @@ def main(argv=None):
     version, editor = editor_for(project)
     if args.editor:
         editor = args.editor
-    if not os.path.isfile(editor):
-        print(f"refused: editor {version} is not installed ({editor})", file=sys.stderr)
+    if not editor or not os.path.isfile(editor):
+        why = f"{editor} does not exist" if editor else unity_paths.missing_editor_message(version)
+        print(f"refused: {why}", file=sys.stderr)
         return 2
 
     name = os.path.basename(project.rstrip("\\/"))

@@ -12,20 +12,31 @@ tools is [Agent 在 Unity 的工作效率](../../../Documentation/資料驅動�
 
 ## Projects and editors
 
-Installed editors: `C:\Program Files\Unity\Hub\Editor\6000.3.9f1` and `…\6000.6.0f1`. The
-`Unity` environment variable points to 6000.6.0f1's `Editor\Unity.exe`. Always take a project's
-editor from its `ProjectSettings/ProjectVersion.txt`, never from the environment variable.
+The agent tools hard-code no editor or project path. They read two environment variables, and the
+matching command-line argument wins over each:
 
-| Project (`W:\UnityProject\…`) | Editor |
-|---|---|
-| Virtual-Chat-Partner, HealthAI, KFC, Yu5h1LibTest | 6000.6.0f1 |
-| BonghuoVR, MotionGen, 2D Test, AI Test, MoveToTrailUV, Test | 6000.3.9f1 |
-| 2025.11.26_Abandoned.Marine.Laboratory (6000.3.8f1), My project (6000.2.7f2) | not installed |
+| Variable | Argument | Points to |
+|---|---|---|
+| `UNITY_EDITORS_ROOT` | `--editors-root` | the folder holding one `<version>\Editor\Unity.exe` per installed editor (the install folder set in Unity Hub) |
+| `UNITY_PROJECTS_ROOT` | `--projects-root` | the folder holding the Unity projects; `unity_compile.py` scans it for consumer projects |
 
-The oldest supported editor is 6000.3.9f1 (BonghuoVR), so shared code must compile on 6000.3.9f1
-and 6000.6.0f1. Projects consume UnityExtension packages through `file:` paths in
+`unity_batch.py` also takes `--editor <Unity.exe>` for one run. When neither the argument nor the
+variable is set, or the project's version is not under the editors root, the tools stop and name the
+variable and the version. The user sets them once, user scope, in PowerShell (example values):
+
+```powershell
+[Environment]::SetEnvironmentVariable('UNITY_EDITORS_ROOT', 'W:\Program Files\Unity', 'User')
+[Environment]::SetEnvironmentVariable('UNITY_PROJECTS_ROOT', 'W:\UnityProjects', 'User')
+```
+
+Setting them is a persistent change: leave it to the user. For a one-off run, pass the arguments.
+`python Tools/agent/unity_paths.py` prints the installed editors and every project with its version
+and whether that editor is installed; use it instead of a list in this file.
+
+Always take a project's editor from its `ProjectSettings/ProjectVersion.txt`, never from the `Unity`
+environment variable. The oldest supported editor is BonghuoVR's, the newest is Yu5h1Lib Test's;
+shared code must compile on both. Projects consume UnityExtension packages through `file:` paths in
 `Packages/manifest.json`, so a package edit reaches every consuming project at its next import.
-Verified 2026-10-22.
 
 ## One editor per project
 
@@ -33,7 +44,7 @@ Unity lets one editor process open a project at a time. A project is open when a
 `<project>/Temp/UnityLockfile` (on Windows it opens the file without sharing, so any open or delete
 fails with a sharing violation). The file alone proves nothing: Unity deletes `Temp` on a clean
 exit but leaves the lockfile behind when batchmode exits on compile errors, and a lockfile nobody
-holds is stale. The user usually keeps **Yu5h1LibTest** open in the editor. Before batchmode, check
+holds is stale. The user usually keeps **Yu5h1Lib Test** open in the editor. Before batchmode, check
 the lockfile; when an editor holds it, ask the user instead — never close or kill the user's editor. Use unityMCP for a project
 that is open, batchmode for one that is not.
 
@@ -47,7 +58,7 @@ open project, deletes a stale lockfile, writes the log, enforces a timeout and s
 ```
 
 - Write logs and reports outside the repository, next to the project: the runner uses
-  `W:\UnityProject\<project>-Build\logs\`; older VCP outputs are in `W:\UnityProject\VCP-Build\`.
+  `<project's parent>\<project>-Build\logs\`.
 - A run takes about 20 seconds with a warm Library and 1–2 minutes when it has to import
   (VCP 2026-10-22: 23 s). Run it once; do not loop.
 - Success is exit code 0 plus no `error CS` in the log; the log ends with
@@ -63,7 +74,7 @@ open project, deletes a stale lockfile, writes the log, enforces a timeout and s
 ## Editor scripts that change assets or scenes
 
 Write them re-runnable, with a report-only pass first, following
-`W:\UnityProject\Virtual-Chat-Partner\Assets\Editor\CatSetup.cs`:
+`<projects root>\Virtual-Chat-Partner\Assets\Editor\CatSetup.cs`:
 
 - `DryRun` lists every change it would make and writes nothing; `Apply` writes. Both are public
   static methods so batchmode can call them with `-executeMethod`.
@@ -79,17 +90,19 @@ Write them re-runnable, with a report-only pass first, following
 
 ## Compile checks on both editors
 
-- **Core** (`Unity/Core`): `dotnet build Yu5h1Lib.Editor.csproj -c Release -f net48 -p:Unity=<6000.3.9f1 Editor\Unity.exe> -p:OutputPath=<Unity>\bin\Validation\Core6000_3\Release\`.
+- **Core** (`Unity/Core`): `dotnet build Yu5h1Lib.Editor.csproj -c Release -f net48 -p:Unity=<BonghuoVR's editor\Unity.exe> -p:OutputPath=<Unity>\bin\Validation\Core6000_3\Release\`.
   `net48` keeps the post-build copy from overwriting `Packages/Core`; the normal build is
-  `netstandard2.1` against the `Unity` variable (6000.6.0f1). Core changes need the user's
+  `netstandard2.1` against the `Unity` variable (pass `-p:Unity=<newest editor\Unity.exe>` when the
+  variable points to an editor that is not installed). Core changes need the user's
   authorization.
 - **Why both editors**: Core once compiled on 6000.6 but broke on 6000.3 (`AssetCreationEndAction`
   missing; `FindObjectsByType` overloads differ). `#if` cannot help a DLL compiled once outside
   Unity.
 - **Package code**: `python Tools/agent/unity_compile.py <X.asmdef>` compiles the asmdef's current sources
-  on 6000.3.9f1 and 6000.6.0f1 without opening Unity. It takes references and defines from a consumer
-  project's generated `<Assembly>.csproj` on each editor (today BonghuoVR for 6000.3 and VCP or Yu5h1LibTest
-  for 6000.6, whichever has the assembly), so it matches Unity; without one it falls back to a generic set and
+  without opening Unity, on the installed editors of the projects that use the assembly or its package
+  (a version not installed is named in a note). It takes references and
+  defines from a consumer project's generated `<Assembly>.csproj` on each editor (today BonghuoVR for 6000.3
+  and Yu5h1Lib Test for 6000.6), so it matches Unity; without one it falls back to a generic set and
   says so in a note. A package no 6000.3 project installs (Addressables) has no csproj there: its Unity
   references (`Unity.Addressables`, `Unity.ResourceManager`) come from the packages that editor ships, compiled
   from source (see [Tools](#tools)). A consumer gets generated csproj files only after Unity has synced IDE
@@ -148,9 +161,10 @@ and an event channel path, as in `events[].path`, when one of its listeners is o
 | wiring check on player builds (`Yu5h1Lib.EditorExtension.WiringBuildCheck`, common Editor) | available, on by default | Runs by itself on every player build; off with Preferences > Yu5h1Lib Settings > CI/CD > Wiring report on build (EditorPrefs `Wiring_report_on_build`). Never fails the build. Logs `[WiringBuildCheck]` with connection counts and what changed since the previous build of the platform, and a warning listing each newly broken connection (`missing` reference, broken listener, missing script). Files in `<project>/Library/Yu5h1Lib/BuildWiring/<platform>/`: `wiring.txt` (one sorted line per connection of every scene in the build, starting with the scene path), `wiring.previous.txt`, `export.json` (ObjectExport of the scenes the latest build processed). Unity's incremental build skips unchanged scenes, so their lines are carried over from the previous build; lines of scenes left out of the build are dropped. Only build scenes are covered, not prefabs or assets loaded from code. Design: [建置時比對](../../../Documentation/資料驅動的Agent翻譯器.md#建置時比對) |
 | GUID／asset index and reverse lookup (`Tools/agent/unity_guid.py`) | available | `python Tools/agent/unity_guid.py <project> find <guid>`, `guid <asset-path>` or `refs <guid-or-path>` (`--cache` adds Library/PackageCache, `--json` for JSON); a GUID given to `refs` must belong to an asset in the index (Library/PackageCache only with `--cache`), otherwise it is not found; exit 0 = found, 1 = not found, 2 = not a Unity project or bad arguments. Covers Assets, embedded and `file:` packages; reads only `.meta` guid lines and GUID strings |
 | batchmode runner (`Tools/agent/unity_batch.py`) | available | `python Tools/agent/unity_batch.py <project> [--method Ns.Class.Method] [--timeout 600] [-- <Unity args>]`; exit 2 = refused (an editor holds the project's lockfile, or the editor is missing), 124 = timed out; a lockfile no editor holds is deleted with one `removed stale Temp/UnityLockfile` line and the run continues; otherwise Unity's exit code. With `-runTests` among the Unity args it omits `-quit`, writes `<stamp>-tests.xml` beside the log (unless `-testResults` is given), prints the totals and failed tests, and exits 0 = all passed, 1 = a test failed, 3 = Unity error (run error, compile errors, no result file, or no test ran — a wrong `-assemblyNames` or filter would otherwise look like a pass) |
+| editor and project locations (`Tools/agent/unity_paths.py`) | available | `python Tools/agent/unity_paths.py [--editors-root DIR] [--projects-root DIR]` lists the installed editors and each project's version; `unity_batch.py` and `unity_compile.py` import it. Reads only `UNITY_EDITORS_ROOT` / `UNITY_PROJECTS_ROOT` or the arguments (several roots separated by `;`); see [Projects and editors](#projects-and-editors) |
 | Addressables content build (`Yu5h1Lib.EditorExtension.AddressablesContentBuild`, `com.yu5h1.addressables` Editor) | available | Closed project: `python Tools/agent/unity_batch.py <project> --method Yu5h1Lib.EditorExtension.AddressablesContentBuild.Run` (exit 0 built, 1 build error, 2 no Addressables settings). Open project over unityMCP: `execute_code` → `return Yu5h1Lib.EditorExtension.AddressablesContentBuild.Build();` (empty string = built). Call it instead of `AddressableAssetSettings.BuildPlayerContent`: it first marks Addressables' one-time 'Debug Build Layout' question as answered, a modal dialog that otherwise stops the editor and every unityMCP call until a person answers (Yu5h1LibTest 2026-10-23). Logs each bundle with its group |
-| Addressables WebGL probe (`Tools/agent/unity_addressables_webgl.py`) | available | `python Tools/agent/unity_addressables_webgl.py W:\UnityProject\Yu5h1LibTest`; approved long build and temporary Player Settings changes required. Uses the existing remote test setup and AddressablesContentBuild; backs up/restores Player/User/Addressables settings. Isolated output and backup beside the project; starts no server. Browser procedure: [loader-handler, WebGL probe](../loader-handler.md#webgl-probe) |
-| compile check without Unity (`Tools/agent/unity_compile.py`) | available | `python Tools/agent/unity_compile.py <X.asmdef> [--editors 6000.3.9f1,6000.6.0f1] [--reference-project <project>] [--define S]`; exit 1 = an editor failed. A `WARNING: … looks stale` line means the consumer csproj it used lists other source files or project references than the asmdef has now (it names the counts and files and the project to regenerate in); the compile still runs on the current sources, but references and defines may be old. Referenced asmdefs are found under `UnityExtension/Packages` and `Unity/Core` and compiled first; a reference found in neither is looked up in the packages that editor ships, following the referencing package's `package.json` dependencies (`Data/Resources/PackageManager/BuiltInPackages/<name>`, else `…/Editor/<name>-<version>.tgz` extracted to the temp folder; the declared version when shipped, else the newest), compiled from source with the generic set and named in a note, their `precompiledReferences` (such as `nunit.framework.dll`) taken from the same packages; an asmdef that references a TestRunner assembly or `nunit.framework.dll` also gets the test framework, which Unity puts in every project without a package declaring it; one found nowhere stays a `not found` note |
+| Addressables WebGL probe (`Tools/agent/unity_addressables_webgl.py`) | available | `python Tools/agent/unity_addressables_webgl.py "<projects root>\Yu5h1Lib Test"`; approved long build and temporary Player Settings changes required. Uses the existing remote test setup and AddressablesContentBuild; backs up/restores Player/User/Addressables settings. Isolated output and backup beside the project; starts no server. Browser procedure: [loader-handler, WebGL probe](../loader-handler.md#webgl-probe) |
+| compile check without Unity (`Tools/agent/unity_compile.py`) | available | `python Tools/agent/unity_compile.py <X.asmdef> [--editors <v1>,<v2>] [--editors-root DIR] [--projects-root DIR] [--reference-project <project>] [--define S]`; exit 1 = an editor failed. Without `--editors` it checks the installed editors of the projects that use the asmdef (generated csproj) or its package (`Packages/manifest.json`), else every installed editor. A `WARNING: … looks stale` line means the consumer csproj it used lists other source files or project references than the asmdef has now (it names the counts and files and the project to regenerate in); the compile still runs on the current sources, but references and defines may be old. Referenced asmdefs are found under `UnityExtension/Packages` and `Unity/Core` and compiled first; a reference found in neither is looked up in the packages that editor ships, following the referencing package's `package.json` dependencies (`Data/Resources/PackageManager/BuiltInPackages/<name>`, else `…/Editor/<name>-<version>.tgz` extracted to the temp folder; the declared version when shipped, else the newest), compiled from source with the generic set and named in a note, their `precompiledReferences` (such as `nunit.framework.dll`) taken from the same packages; an asmdef that references a TestRunner assembly or `nunit.framework.dll` also gets the test framework, which Unity puts in every project without a package declaring it; one found nowhere stays a `not found` note |
 
 Tools under `Tools/agent/` are standard-library Python (decision `cli-tool-home`, 2026-10-22); run them
 from the UnityExtension root. The official Unity CLI is not adopted here; see [unity-cli](../unity-cli/SKILL.md).
