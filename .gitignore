@@ -4,3 +4,6 @@ WIP
 /Packages/Unified-Solver/Editor/Dependencies.meta
 /Packages/Unified-Solver/Editor/Dependencies
 /Packages/Unified-Solver/Runtime/Dependencies.meta
+
+# per-machine Unity editor/project roots for Tools/agent (copy unity_paths.example.json)
+/Tools/agent/unity_paths.local.json

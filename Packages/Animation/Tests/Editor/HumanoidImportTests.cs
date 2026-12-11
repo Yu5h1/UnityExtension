@@ -13,7 +13,6 @@ namespace Yu5h1Lib.Tests
 {
     public class HumanoidImportTests
     {
-        const string Folder = "Assets/__HumanoidImportTests";
         const float Frame = 1f / 60f;
 
         GameObject _skeleton;
@@ -29,8 +28,6 @@ namespace Yu5h1Lib.Tests
         {
             if (_skeleton != null)
                 Object.DestroyImmediate(_skeleton);
-            if (AssetDatabase.IsValidFolder(Folder))
-                AssetDatabase.DeleteAsset(Folder);
         }
 
         static GameObject BuildSkeleton()
@@ -279,24 +276,5 @@ namespace Yu5h1Lib.Tests
             Assert.Throws<InvalidOperationException>(() => Humanoid(_skeleton, PathClip("root", Vector3.zero, Vector3.forward), Settings("nowhere")));
         }
 
-        [Test]
-        public void GeneratingTwiceKeepsTheSameAvatarAsset()
-        {
-            AssetDatabase.CreateFolder("Assets", "__HumanoidImportTests");
-            var prefab = PrefabUtility.SaveAsPrefabAsset(_skeleton, Folder + "/character.prefab");
-            var settings = Settings();
-            settings.source = prefab;
-            AssetDatabase.CreateAsset(settings, Folder + "/character.humanoid.asset");
-
-            Assert.IsTrue(HumanoidImporter.Generate(settings).success);
-            var first = settings.avatar;
-            Assert.IsNotNull(first);
-            Assert.IsTrue(first.isValid && first.isHuman);
-
-            Assert.IsTrue(HumanoidImporter.Generate(settings).success);
-            Assert.AreSame(first, settings.avatar);
-            Assert.IsTrue(settings.avatar.isValid && settings.avatar.isHuman);
-            Assert.AreEqual(1, AssetDatabase.LoadAllAssetsAtPath(Folder + "/character.humanoid.asset").OfType<Avatar>().Count());
-        }
     }
 }

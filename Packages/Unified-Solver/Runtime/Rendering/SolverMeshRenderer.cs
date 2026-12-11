@@ -140,6 +140,8 @@ namespace Yu5h1Lib.UnifiedSolver
                             : ShadowCastingMode.Off,
                     receiveShadows =
                         renderProfile.receiveShadows,
+                    renderingLayerMask =
+                        renderProfile.renderingLayerMask.value,
                     layer = gameObject.layer
                 };
 
@@ -447,6 +449,12 @@ namespace Yu5h1Lib.UnifiedSolver
                     AxisComponent(
                         meshBounds.size,
                         renderProfile.forwardAxis)));
+            // The articulated shader filters URP light layers by this rather
+            // than by unity_RenderingLayer: DrawMeshInstancedProcedural takes
+            // no rendering layer mask, so the per-draw value is not ours to set.
+            _properties.SetInteger(
+                "_SolverRenderingLayerMask",
+                unchecked((int)renderProfile.renderingLayerMask.value));
 
             Graphics.DrawMeshInstancedProcedural(
                 mesh,
@@ -545,16 +553,36 @@ namespace Yu5h1Lib.UnifiedSolver
                 return;
             }
 
-            Texture texture = null;
-            if (source.HasProperty("_BaseMap"))
-                texture = source.GetTexture("_BaseMap");
-            if (texture == null &&
-                source.HasProperty("_MainTex"))
+            // Everything the two shaders share by name: normal and metallic
+            // maps, smoothness, cull, cutoff. The articulated shader uses URP
+            // Lit's names on purpose, so a Lit material works as a source too.
+            destination.CopyMatchingPropertiesFromMaterial(source);
+
+            // The names that differ. Legacy and particle shaders call the base
+            // map _MainTex, and the tint goes by three names.
+            string baseMapName = null;
+            if (source.HasProperty("_BaseMap") &&
+                source.GetTexture("_BaseMap") != null)
             {
-                texture = source.GetTexture("_MainTex");
+                baseMapName = "_BaseMap";
             }
-            if (texture != null)
-                destination.SetTexture("_BaseMap", texture);
+            else if (source.HasProperty("_MainTex") &&
+                     source.GetTexture("_MainTex") != null)
+            {
+                baseMapName = "_MainTex";
+            }
+            if (baseMapName != null)
+            {
+                destination.SetTexture(
+                    "_BaseMap",
+                    source.GetTexture(baseMapName));
+                destination.SetTextureScale(
+                    "_BaseMap",
+                    source.GetTextureScale(baseMapName));
+                destination.SetTextureOffset(
+                    "_BaseMap",
+                    source.GetTextureOffset(baseMapName));
+            }
 
             Color tint = Color.white;
             if (source.HasProperty("_Tint"))
@@ -564,6 +592,57 @@ namespace Yu5h1Lib.UnifiedSolver
             else if (source.HasProperty("_Color"))
                 tint = source.GetColor("_Color");
             destination.SetColor("_Tint", tint);
+
+            ApplyArticulatedKeywords(destination);
+        }
+
+        // Derived from the properties rather than copied, because the shader
+        // has no custom inspector to set them and a source material on another
+        // shader may not use the same keyword names.
+        // A custom articulatedShader on the Render Profile may lack any of
+        // these, so each is checked before it is read.
+        static void ApplyArticulatedKeywords(
+            Material material)
+        {
+            SetKeyword(
+                material,
+                "_NORMALMAP",
+                HasTexture(material, "_BumpMap"));
+            SetKeyword(
+                material,
+                "_METALLICGLOSSMAP",
+                HasTexture(material, "_MetallicGlossMap"));
+            SetKeyword(
+                material,
+                "_ALPHATEST_ON",
+                material.HasProperty("_AlphaClip") &&
+                material.GetFloat("_AlphaClip") > 0.5f);
+            SetKeyword(
+                material,
+                "_ENVIRONMENTREFLECTIONS_OFF",
+                material.HasProperty(
+                    "_EnvironmentReflections") &&
+                material.GetFloat(
+                    "_EnvironmentReflections") < 0.5f);
+        }
+
+        static bool HasTexture(
+            Material material,
+            string name)
+        {
+            return material.HasProperty(name) &&
+                material.GetTexture(name) != null;
+        }
+
+        static void SetKeyword(
+            Material material,
+            string keyword,
+            bool enabled)
+        {
+            if (enabled)
+                material.EnableKeyword(keyword);
+            else
+                material.DisableKeyword(keyword);
         }
 
         static Vector3 GetBaseVisualScale(
@@ -621,6 +700,107 @@ namespace Yu5h1Lib.UnifiedSolver
                     return value.y;
             }
         }
+
+#if UNITY_EDITOR
+        // Editor only. The runtime copy is taken once, so edits to the Render
+        // Profile's material made during Play never reached the screen and
+        // had to be tested by leaving Play. Driven by the editor's change
+        // events rather than a check in Update, so nothing runs per frame;
+        // the work happens only when an asset is edited. The edits stay on
+        // the asset after Play: nothing has to be copied back by hand.
+        void OnEnable()
+        {
+            UnityEditor.ObjectChangeEvents.changesPublished +=
+                OnEditorChangesPublished;
+        }
+
+        void OnDisable()
+        {
+            UnityEditor.ObjectChangeEvents.changesPublished -=
+                OnEditorChangesPublished;
+        }
+
+        void OnEditorChangesPublished(
+            ref UnityEditor.ObjectChangeEventStream stream)
+        {
+            if (_runtimeMaterial == null ||
+                _activeRenderProfile == null)
+            {
+                return;
+            }
+
+            Material source = _activeRenderProfile.sourceMaterial;
+            UnityEngine.EntityId sourceId = source != null
+                ? source.GetEntityId()
+                : UnityEngine.EntityId.None;
+            UnityEngine.EntityId profileId =
+                _activeRenderProfile.GetEntityId();
+
+            for (int i = 0; i < stream.length; i++)
+            {
+                if (stream.GetEventType(i) !=
+                    UnityEditor.ObjectChangeKind
+                        .ChangeAssetObjectProperties)
+                {
+                    continue;
+                }
+
+                stream.GetChangeAssetObjectPropertiesEvent(
+                    i,
+                    out var change);
+
+                // The profile itself changed, possibly to another material
+                // or shader: drop the copy and let the next draw rebuild it.
+                if (ChangedAssetId(change) == profileId)
+                {
+                    DestroyRuntimeMaterial();
+                    return;
+                }
+
+                // The material changed: update the copy in place, so the
+                // object being drawn stays the same one.
+                if (sourceId != UnityEngine.EntityId.None &&
+                    ChangedAssetId(change) == sourceId)
+                {
+                    ResyncRuntimeMaterial(source);
+                    return;
+                }
+            }
+        }
+
+        // The event's id field was renamed by 6000.6 (the exact version is
+        // unverified): instanceId is an error there and entityId does not
+        // exist in 6000.3. Object.GetEntityId()
+        // exists in both, and 6000.3's EntityId converts from int.
+        static UnityEngine.EntityId ChangedAssetId(
+            in UnityEditor.ChangeAssetObjectPropertiesEventArgs change)
+        {
+#if UNITY_6000_6_OR_NEWER
+            return change.entityId;
+#else
+            return change.instanceId;
+#endif
+        }
+
+        void ResyncRuntimeMaterial(Material source)
+        {
+            bool rigid =
+                _emitter != null &&
+                _emitter.profile != null &&
+                _emitter.profile.MeshMode == SolverMeshMode.Rigid;
+
+            if (rigid)
+            {
+                _runtimeMaterial.shader = source.shader;
+                _runtimeMaterial.CopyPropertiesFromMaterial(source);
+                _runtimeMaterial.enableInstancing = true;
+            }
+            else
+            {
+                CopyMaterialProperties(source, _runtimeMaterial);
+            }
+        }
+#endif
 
         void DestroyRuntimeMaterial()
         {

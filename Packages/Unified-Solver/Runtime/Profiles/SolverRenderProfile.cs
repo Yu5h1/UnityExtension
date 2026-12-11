@@ -41,6 +41,13 @@ namespace Yu5h1Lib.UnifiedSolver
         public bool castShadows = true;
         public bool receiveShadows = true;
 
+        // Which lights reach the body when the URP asset has Light Layers
+        // on: a light lights it only if their rendering layers share a bit.
+        // 1 is the Default layer, the same as a new MeshRenderer, so assets
+        // saved before this field existed keep their lighting.
+        [Tooltip("Lights whose Rendering Layers share a bit with these light the body (URP Light Layers).")]
+        public RenderingLayerMask renderingLayerMask = 1u;
+
         void OnValidate()
         {
             visualScale = new Vector3(

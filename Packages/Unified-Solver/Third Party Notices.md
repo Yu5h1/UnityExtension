@@ -5,11 +5,9 @@ Component Name: unified-solver
 
 Source: https://github.com/JohannHotzel/unified-solver
 
-Location in this package: `Runtime/Dependencies/unified-solver` and `Editor/Dependencies/unified-solver` (vendored copy).
+Location: not included in this package. This package compiles against an assembly named `UnifiedSolver` that the consuming project supplies; in BonghuoVR that is the embedded package `Packages/com.bonghuovr.unified-solver`, a modified copy that carries its own license and change notes.
 
-Modifications: `Runtime/Core/SolverManager.cs` is modified locally (manager claims the active instance, re-registers enabled colliders, clears the instance cache only when it is the current instance). All other vendored files are unchanged.
-
-The rest of this package (the Yu5h1Lib extension layer) is original work that extends unified-solver.
+This package (the Yu5h1Lib extension layer) is original work that extends unified-solver.
 
 License Type: MIT
 

@@ -20,6 +20,12 @@ namespace Yu5h1Lib
         [Tooltip("Optional alternative spawn anchor. Ignored when useSelfPose is on.")]
         [SerializeField] private Transform _anchor;
 
+        [Tooltip("Parent the spawned instance under the spawn anchor so it follows the anchor (e.g. a drifting boat). " +
+                 "The pool restores the original parent when the instance is recycled.")]
+        [SerializeField] private bool parent;
+
+        private Transform Anchor => (!useSelfPose && _anchor != null) ? _anchor : transform;
+
         [Tooltip("Fires with the spawned GameObject when a pool instance is activated.")]
         [SerializeField] private UnityEvent<GameObject> _Spawned;
 
@@ -35,14 +41,18 @@ namespace Yu5h1Lib
         [ContextMenu(nameof(Spawn))]
         public void Spawn()
         {
-            Transform anchor = (!useSelfPose && _anchor != null) ? _anchor : transform;
+            Transform anchor = Anchor;
             Spawn(anchor.position, anchor.rotation, Vector3.one);
         }
 
         public void Spawn(Vector3 position,Quaternion rotation, Vector3 scale)
         {
             if (SpawnPoolRegistry.TrySpawn(poolKey, position, rotation, out var go))
+            {
+                if (parent)
+                    go.transform.SetParent(Anchor, true);
                 _Spawned?.Invoke(go);
+            }
             else
                 _PoolExhausted?.Invoke();
         }

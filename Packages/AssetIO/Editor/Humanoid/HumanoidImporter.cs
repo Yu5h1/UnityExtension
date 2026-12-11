@@ -160,7 +160,7 @@ namespace Yu5h1Lib.EditorExtension
             var extension = Path.GetExtension(sourcePath).ToLowerInvariant();
             if (extension != ".glb" && extension != ".gltf")
                 return new List<GlbIntervalReader.Animation>();
-            return GlbIntervalReader.Read(File.ReadAllBytes(Path.GetFullPath(sourcePath)));
+            return GlbIntervalReader.Read(File.ReadAllBytes(FileUtil.GetPhysicalPath(sourcePath)));
         }
 
         static MotionIntervals UpsertIntervals(HumanoidImportSettings settings, List<MotionIntervals> previous,

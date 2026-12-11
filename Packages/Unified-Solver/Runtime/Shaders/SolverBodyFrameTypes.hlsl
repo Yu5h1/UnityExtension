@@ -48,7 +48,12 @@ static const int TOPOLOGY_CHAIN_3 = 3;
 static const int TOPOLOGY_GUIDE_4 = 4;
 static const int TOPOLOGY_DUAL_RAIL_6 = 6;
 static const int TOPOLOGY_ARTICULATED_12 = 12;
+// The render pipeline core library (Macros.hlsl) already #defines TWO_PI to
+// the same value, and a macro there turns this declaration into a syntax
+// error. Declare it only where nothing else has.
+#ifndef TWO_PI
 static const float TWO_PI = 6.28318530718;
+#endif
 
 float Hash01(uint value)
 {

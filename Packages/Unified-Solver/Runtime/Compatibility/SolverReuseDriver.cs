@@ -27,8 +27,14 @@ namespace Yu5h1Lib.UnifiedSolver
         {
             public GameObject owner;
             public ISolverReuseTarget[] targets;
-            public Vector3 original;
-            public Vector3 relocated;
+            // Kept in the parent's space. The object usually rides on
+            // something that moves while it is held -- a boat snapping to its
+            // spline and the water -- and at the allocation site, about 170 km
+            // from the origin, a turn of a few degrees moves it kilometres in
+            // world space although nothing moved the object itself.
+            public Transform parent;
+            public Vector3 originalLocal;
+            public Vector3 relocatedLocal;
         }
 
         static SolverReuseDriver _instance;
@@ -47,6 +53,24 @@ namespace Yu5h1Lib.UnifiedSolver
         {
             _instance = null;
             _ordinal = 0;
+            DestroyLeftovers();
+        }
+
+        // Hosts made before the host stopped using HideAndDontSave outlived
+        // their play session -- DontSave objects are not destroyed on leaving
+        // play mode -- and, with domain reload off, one more piled up every
+        // run. Each kept ticking in the next run and its FixedUpdate created a
+        // SolverManager in scenes that have no solver. Clear them before the
+        // first frame; Destroy would wait until after a FixedUpdate.
+        static void DestroyLeftovers()
+        {
+            SolverReuseDriver[] drivers =
+                Resources.FindObjectsOfTypeAll<SolverReuseDriver>();
+            for (int i = 0; i < drivers.Length; i++)
+            {
+                if (drivers[i] != null)
+                    DestroyImmediate(drivers[i].gameObject);
+            }
         }
 
         static SolverReuseDriver Instance
@@ -55,9 +79,12 @@ namespace Yu5h1Lib.UnifiedSolver
             {
                 if (_instance == null)
                 {
+                    // Hidden but saveable, so it stays in the
+                    // DontDestroyOnLoad scene, which Unity unloads when play
+                    // mode ends. HideAndDontSave would survive that.
                     var host = new GameObject("Solver Reuse Driver")
                     {
-                        hideFlags = HideFlags.HideAndDontSave
+                        hideFlags = HideFlags.HideInHierarchy
                     };
                     DontDestroyOnLoad(host);
                     _instance =
@@ -89,12 +116,13 @@ namespace Yu5h1Lib.UnifiedSolver
             GameObject owner,
             ISolverReuseTarget[] targets)
         {
+            Transform transform = owner.transform;
             var entry = new Allocation
             {
                 owner = owner,
                 targets = targets,
-                original = owner.transform.position,
-                relocated = SolverReuse.AllocationSite(_ordinal++)
+                parent = transform.parent,
+                originalLocal = transform.localPosition
             };
 
             for (int i = 0; i < targets.Length; i++)
@@ -102,7 +130,8 @@ namespace Yu5h1Lib.UnifiedSolver
 
             // Spawned where it is, so first put it somewhere nothing is. Moved
             // back as soon as it has allocated.
-            owner.transform.position = entry.relocated;
+            transform.position = SolverReuse.AllocationSite(_ordinal++);
+            entry.relocatedLocal = transform.localPosition;
             owner.SetActive(true);
             Instance._allocations.Add(entry);
         }
@@ -112,9 +141,12 @@ namespace Yu5h1Lib.UnifiedSolver
             Pump(false);
         }
 
+        // Only asks. SolverManager.Instance creates a solver when none exists,
+        // and a driver must never be the reason a scene has one.
         void FixedUpdate()
         {
             Pump(
+                SolverManager.Exists() &&
                 SolverReuse.HasStepped(SolverManager.Instance));
         }
 
@@ -172,11 +204,14 @@ namespace Yu5h1Lib.UnifiedSolver
             Transform transform = entry.owner.transform;
 
             // Only if nothing else has moved it. A follower that aligned the
-            // object to something during the hold owns its position now.
-            if ((transform.position - entry.relocated).sqrMagnitude <
-                0.0001f)
+            // object to something during the hold, or reparented it, owns its
+            // position now. Compared in the parent's space, so the parent
+            // moving does not count as the object being moved.
+            if (transform.parent == entry.parent &&
+                (transform.localPosition - entry.relocatedLocal)
+                    .sqrMagnitude < 0.0001f)
             {
-                transform.position = entry.original;
+                transform.localPosition = entry.originalLocal;
             }
 
             for (int i = 0; i < entry.targets.Length; i++)
