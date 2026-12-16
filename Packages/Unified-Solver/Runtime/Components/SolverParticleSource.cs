@@ -224,6 +224,9 @@ namespace Yu5h1Lib.UnifiedSolver
             ReuseOp op = _pendingOp;
             _pendingOp = ReuseOp.None;
             BeforeReuseWrite(op == ReuseOp.Park);
+            // Rest positions are world space; the buffer holds them relative
+            // to the solver's simulation origin. Park slots already are.
+            Vector3 origin = SolverSpace.Origin(manager);
 
             for (int i = 0; i < count; i++)
             {
@@ -240,6 +243,7 @@ namespace Yu5h1Lib.UnifiedSolver
                 else
                 {
                     TryGetRestPosition(i, out Vector3 rest);
+                    rest -= origin;
                     particle.position = rest;
                     particle.prevPosition = rest;
                     particle.invMass = RestInverseMass(i);
@@ -358,6 +362,9 @@ namespace Yu5h1Lib.UnifiedSolver
 
             EnsureCapacity(count);
 
+            // Targets are world space; the anchor kernel writes them into the
+            // particle buffer, which is relative to the simulation origin.
+            Vector3 origin = SolverSpace.Origin(manager);
             int written = 0;
             for (int i = 0; i < count; i++)
             {
@@ -372,7 +379,7 @@ namespace Yu5h1Lib.UnifiedSolver
                 {
                     particleIndex =
                         particleOffset + target.index,
-                    position = target.position
+                    position = target.position - origin
                 };
             }
 

@@ -304,7 +304,11 @@ public sealed class ClothGrabber : MonoBehaviour
         Transform target = HandTransform;
         Quaternion rotation = target.rotation.normalized;
 
-        _compute.SetVector("_HandPosition", target.position);
+        // The grab kernel compares the hand with buffer positions, which are
+        // relative to the solver's simulation origin.
+        _compute.SetVector(
+            "_HandPosition",
+            SolverSpace.ToSim(_manager, target.position));
         _compute.SetVector(
             "_HandRotation",
             new Vector4(rotation.x, rotation.y, rotation.z, rotation.w));

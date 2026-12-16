@@ -101,7 +101,10 @@ namespace Yu5h1Lib.UnifiedSolver
             _compute.SetFloat("_ParticleRadius", manager.particleRadius);
             _compute.SetInt("_LayerMask", collideWith.value);
             _compute.SetFloat("_Friction", friction);
-            _compute.SetVector("_BoxCenter", WorldCenter);
+            // Buffer positions are relative to the solver's simulation origin.
+            _compute.SetVector(
+                "_BoxCenter",
+                SolverSpace.ToSim(manager, WorldCenter));
             _compute.SetVector(
                 "_BoxHalfExtents",
                 new Vector3(
