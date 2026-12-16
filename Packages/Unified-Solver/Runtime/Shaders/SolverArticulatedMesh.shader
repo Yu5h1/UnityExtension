@@ -36,6 +36,7 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
         #include "SolverBodyFrameTypes.hlsl"
 
         StructuredBuffer<Particle> _Particles;
+        float4 _SolverOrigin;   // the solver's simulation origin (world, global); particles hold positions relative to it
         StructuredBuffer<SolverInstance> _Instances;
         // float4(life state, phase, hidden, rate). Only `hidden` is read here.
         // The emitter zeroes it, so with no bounds effect in the scene this is
@@ -327,6 +328,10 @@ Shader "Yu5h1/UnifiedSolver/ArticulatedMesh"
                 middle.center,
                 worldPosition,
                 visible);
+            // Every position above is an affine combination of particle
+            // positions (weights summing to one), so the simulation origin the
+            // particles are relative to is added once, here.
+            worldPosition += _SolverOrigin.xyz;
 
             color =
                 _Particles[

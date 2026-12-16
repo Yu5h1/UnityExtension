@@ -437,13 +437,19 @@ namespace Yu5h1Lib.UnifiedSolver
                 if (runLength == 0)
                     runStart = instance.particleOffset;
 
+                // The spawn point goes into buffer space (relative to the
+                // solver's simulation origin) before the rest offsets are
+                // added, so a small offset is not lost against a large world
+                // coordinate. Park slots already are buffer positions.
                 Vector3 origin = park
                     ? Vector3.zero
-                    : transform.TransformPoint(
-                        new Vector3(
-                            Random.Range(-half.x, half.x),
-                            Random.Range(-half.y, half.y),
-                            Random.Range(-half.z, half.z)));
+                    : SolverSpace.ToSim(
+                        _solver,
+                        transform.TransformPoint(
+                            new Vector3(
+                                Random.Range(-half.x, half.x),
+                                Random.Range(-half.y, half.y),
+                                Random.Range(-half.z, half.z))));
                 int restBase = _restStart[i];
 
                 for (int j = 0; j < instance.particleCount; j++)
