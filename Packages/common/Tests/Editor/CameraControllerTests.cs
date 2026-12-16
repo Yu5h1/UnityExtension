@@ -113,8 +113,11 @@ namespace Yu5h1Lib.Tests
             _controller.SetTarget(_targetObject.transform);
             _controller.Pan(new Vector2(1f, 0f));
 
-            AssertVector(new Vector3(0f, 0f, -1f), _controller.follow.offset);
-            AssertVector(new Vector3(1f, 0f, 0f), _controller.follow.goal);
+            AssertVector(Vector3.forward, _controller.follow.offset);
+            AssertVector(Vector3.right, _controller.follow.goal);
+
+            _targetObject.transform.rotation = Quaternion.identity;
+            AssertVector(Vector3.forward, _controller.follow.goal);
         }
 
         [Test]

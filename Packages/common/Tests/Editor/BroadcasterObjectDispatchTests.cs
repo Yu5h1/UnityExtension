@@ -185,11 +185,19 @@ namespace Yu5h1Lib.Tests
         [Test]
         public void DisablingHubClearsSubscriptions()
         {
+            _hub.runInEditMode = true;
             var target = Probe();
             _hub.Register(target);
+            Assert.IsTrue(_hub.Dispatch("Record"));
+
             _hub.enabled = false;
             _hub.enabled = true;
             Assert.IsFalse(_hub.Dispatch("Record"));
+            Assert.AreEqual(1, target.calls);
+
+            _hub.Register(target);
+            Assert.IsTrue(_hub.Dispatch("Record"));
+            Assert.AreEqual(2, target.calls);
         }
 
         [Test]

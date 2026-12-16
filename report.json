@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-11-18T13:10:40.764236+00:00",
+  "updated_at": "2026-12-16T15:48:48.112238+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -762,6 +762,33 @@
       "summary": "目前以原生 UnityEvent 保存 target、method 與 listener，ArgumentInfo／UnityEventEx 負責持久化參數覆寫，Transmission 僅處理訊息路由與 payload 傳遞。",
       "completed_items": [
         {
+          "id": "problem-broadcaster-disable-test",
+          "title": "修正 BroadcasterObjectDispatchTests.DisablingHubClearsSubscriptions，讓測試實例在 EditMode 接收 OnDisable，驗證停用後舊訂閱清除且可重新註冊。",
+          "status": "done",
+          "priority": 2,
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-11-13T15:21:35.435745+00:00",
+              "session": "Core 功能與 debug graphic 搬移",
+              "session_id": "f5b161f4-e456-48ad-945c-d5ed25eb01cd"
+            },
+            {
+              "event": "started",
+              "actor": "codex",
+              "at": "2026-12-16T15:47:23.294317+00:00",
+              "session_id": "01a27f4e-cdef-7111-9b91-8cfc870f0c68"
+            },
+            {
+              "event": "done",
+              "actor": "codex",
+              "at": "2026-12-16T15:48:48.112238+00:00",
+              "session_id": "01a27f4e-cdef-7111-9b91-8cfc870f0c68"
+            }
+          ]
+        },
+        {
           "id": "item-unity-event-transmission-done-1",
           "title": "完成 ArgumentInfo 與 UnityEventEx.LoadArgument",
           "priority": 4
@@ -782,23 +809,7 @@
           "priority": 4
         }
       ],
-      "pending_items": [
-        {
-          "id": "problem-broadcaster-disable-test",
-          "title": "問題：common 的 BroadcasterObjectDispatchTests.DisablingHubClearsSubscriptions 在 Yu5h1LibTest（6000.6.0f1）EditMode 失敗（第 192 行預期 False 實得 True）。2026-11-10 的 Broadcaster 修正只在替身環境跑過測試，這是第一次在 Unity 內執行；log 在 W:/UnityProject/Yu5h1LibTest-Build/logs/20261113-231652-tests.xml。",
-          "status": "planned",
-          "priority": 2,
-          "activity": [
-            {
-              "event": "created",
-              "actor": "claude",
-              "at": "2026-11-13T15:21:35.435745+00:00",
-              "session": "Core 功能與 debug graphic 搬移",
-              "session_id": "f5b161f4-e456-48ad-945c-d5ed25eb01cd"
-            }
-          ]
-        }
-      ]
+      "pending_items": []
     },
     {
       "id": "preferences",
@@ -3201,11 +3212,13 @@
               "session": "攝影機控制收斂任務建卡"
             }
           ]
-        },
+        }
+      ],
+      "completed_items": [
         {
           "id": "problem-pan-while-following-test",
-          "title": "問題：common 的 CameraControllerTests.PanWhileFollowingEditsTheOffsetInTargetSpace 在 Yu5h1LibTest（6000.6.0f1）EditMode 失敗：預期 offset (0,0,-1)，實得 (0,0,1)。2026-11-13 跑 InputHandler 多指觸控測試時發現，與該變更無關；log 在 W:/UnityProject/Yu5h1LibTest-Build/logs/20261113-231652-tests.xml。",
-          "status": "planned",
+          "title": "修正 CameraControllerTests.PanWhileFollowingEditsTheOffsetInTargetSpace，驗證目標繞 Y 軸轉 90° 時世界 +X 對應局部 +Z，且偏移隨目標轉向。",
+          "status": "done",
           "priority": 2,
           "activity": [
             {
@@ -3214,11 +3227,21 @@
               "at": "2026-11-13T15:21:35.435745+00:00",
               "session": "Core 功能與 debug graphic 搬移",
               "session_id": "f5b161f4-e456-48ad-945c-d5ed25eb01cd"
+            },
+            {
+              "event": "started",
+              "actor": "codex",
+              "at": "2026-12-16T15:47:23.294317+00:00",
+              "session_id": "01a27f4e-cdef-7111-9b91-8cfc870f0c68"
+            },
+            {
+              "event": "done",
+              "actor": "codex",
+              "at": "2026-12-16T15:48:48.113Z",
+              "session_id": "01a27f4e-cdef-7111-9b91-8cfc870f0c68"
             }
           ]
-        }
-      ],
-      "completed_items": [
+        },
         {
           "id": "input-handler-multitouch",
           "title": "InputHandler 支援多指觸控：介面加上觸控數量，Input System 後端的 GetTouch 回傳任一指（目前 index 非 0 一律回傳空值），讓觸控 InputSource 經 InputHandler 就能做單指 Orbit 與雙指縮放，不再直接讀 Touchscreen。範圍是 common 的 InputHandler／LegacyInputBackend 與 InputSystem 套件的 InputSystemBackend。",
