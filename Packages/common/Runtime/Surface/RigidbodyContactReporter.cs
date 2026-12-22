@@ -4,10 +4,11 @@ using UnityEngine;
 namespace Yu5h1Lib
 {
     /// <summary>
-    ///   Reports the collisions of the rigidbody on this object to <see cref="ContactPresenter"/>. The engine's
-    ///   relative velocity is the one before the collision is solved but leaves out spin, so the spin of the body is
-    ///   read before each physics step and added at the contact point. The rigidbody may be added after this
-    ///   component.
+    ///   Reports the collisions of the rigidbody on this object to <see cref="ContactPresenter"/>, on every physics
+    ///   step of a contact and not only its first: a body that touches at one end and then slaps down never stops
+    ///   touching. The engine's relative velocity is the one before the step is solved but leaves out spin, so the
+    ///   spin of the body is read before each physics step and added at the contact point. The rigidbody may be added
+    ///   after this component.
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(-10)]
@@ -15,6 +16,10 @@ namespace Yu5h1Lib
     {
         /// <summary>Contacts this soon after appearing are silent, so that a loading scene does not rattle.</summary>
         private const float SpawnMuteSeconds = 0.2f;
+
+        [SerializeField, Min(0f), Tooltip("Approach speed a contact that was already touching needs; below it a " +
+            "tumbling or dragged body reports approaches that never turn into a strike.")]
+        private float _continuingMinSpeed = 1f;
 
         private struct Pending
         {
@@ -53,6 +58,17 @@ namespace Yu5h1Lib
 
         private void OnCollisionEnter(Collision collision)
         {
+            Collect(collision, 0f);
+        }
+
+        private void OnCollisionStay(Collision collision)
+        {
+            Collect(collision, _continuingMinSpeed);
+        }
+
+        /// <summary>Queues the fastest approaching point of the contact, when one is faster than <paramref name="minSpeed"/>.</summary>
+        private void Collect(Collision collision, float minSpeed)
+        {
             if (!isActiveAndEnabled || _body == null || Time.fixedTime - _enabledAt < SpawnMuteSeconds) return;
 
             Rigidbody otherBody = collision.rigidbody;
@@ -60,6 +76,7 @@ namespace Yu5h1Lib
             if (otherBody != null) otherBody.TryGetComponent(out otherReporter);
 
             var best = new Pending();
+            best.Contact.Speed = minSpeed;
             for (int i = 0; i < collision.contactCount; i++)
             {
                 ContactPoint point = collision.GetContact(i);

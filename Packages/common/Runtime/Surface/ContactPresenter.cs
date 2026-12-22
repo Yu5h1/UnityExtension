@@ -8,6 +8,8 @@ namespace Yu5h1Lib
     ///   Turns reported contacts into sound and particles. It drops slow contacts, keeps the strongest report of
     ///   each pair, spaces repeats of a pair and caps how many sounds play at once. Nothing it does feeds back into
     ///   physics or rules.
+    ///   A repeat of a pair plays inside the interval only when it would be heard as louder, so that what was heard
+    ///   last stays within three decibels of the strongest strike.
     /// </summary>
     [DefaultExecutionOrder(100)]
     public class ContactPresenter : SingletonBehaviour<ContactPresenter>
@@ -28,6 +30,7 @@ namespace Yu5h1Lib
         private struct Played
         {
             public SurfaceContact Contact;
+            public bool Heavy;
             public float Time;
         }
 
@@ -39,14 +42,15 @@ namespace Yu5h1Lib
         [Header("Gating")]
         [SerializeField, Min(0f)] private float _minSpeed = 0.5f;
         [SerializeField, Min(0f)] private float _pairInterval = 0.08f;
-        [SerializeField, Min(1f), Tooltip("A repeat within the interval plays anyway when it carries this many times the energy.")]
-        private float _overrideEnergyRatio = 4f;
+        [SerializeField, Min(1f), Tooltip("A repeat within the interval plays anyway when it carries this many times the " +
+            "energy, or when it is the first of them to reach the heavy clips.")]
+        private float _overrideEnergyRatio = 2f;
         [SerializeField, Min(1)] private int _maxVoices = 24;
 
         [Header("Loudness and pitch")]
         [SerializeField, Min(0.001f), Tooltip("Energy in joules that plays at full volume.")]
         private float _referenceEnergy = 60f;
-        [SerializeField] private float _minVolumeDb = -30f;
+        [SerializeField] private float _minVolumeDb = -40f;
         [SerializeField] private float _maxVolumeDb;
         [SerializeField] private Vector2 _pitchRange = new Vector2(0.8f, 1.25f);
         [SerializeField, Min(0.01f), Tooltip("Distance up to which a voice keeps its full volume.")]
@@ -71,7 +75,6 @@ namespace Yu5h1Lib
 
         public event Action<Presentation> Presented;
 
-        public SurfaceProfile DefaultSurface { get => _defaultSurface; set => _defaultSurface = value; }
         public ParticleSystem Sparks { get => _sparks; set => _sparks = value; }
         public int MaxVoices { get => _maxVoices; set => _maxVoices = value; }
         public IReadOnlyList<AudioSource> Voices => _voices;
@@ -105,18 +108,24 @@ namespace Yu5h1Lib
             for (int i = 0; i < _pending.Count; i++)
             {
                 SurfaceContact contact = _pending[i];
-                if (IsRepeat(contact)) continue;
-                _recent.Add(new Played { Contact = contact, Time = now });
-                Present(contact);
+                SurfaceProfile first = contact.FirstSurface != null ? contact.FirstSurface : _defaultSurface;
+                SurfaceProfile second = contact.SecondSurface != null ? contact.SecondSurface : _defaultSurface;
+                if (first == null && second == null) continue;
+
+                float softer = Mathf.Min(Hardness(first, second), Hardness(second, first));
+                bool heavy = contact.Energy * softer >= _heavyEnergy;
+                if (IsRepeat(contact, heavy)) continue;
+                _recent.Add(new Played { Contact = contact, Heavy = heavy, Time = now });
+                Present(contact, first, second, softer, heavy);
             }
             _pending.Clear();
         }
 
-        private bool IsRepeat(in SurfaceContact contact)
+        private bool IsRepeat(in SurfaceContact contact, bool heavy)
         {
             for (int i = 0; i < _recent.Count; i++)
             {
-                if (_recent[i].Contact.IsSamePair(contact) &&
+                if (_recent[i].Contact.IsSamePair(contact) && (_recent[i].Heavy || !heavy) &&
                     contact.Energy < _recent[i].Contact.Energy * _overrideEnergyRatio)
                 {
                     return true;
@@ -125,15 +134,15 @@ namespace Yu5h1Lib
             return false;
         }
 
-        private void Present(in SurfaceContact contact)
+        private void Present(
+            in SurfaceContact contact,
+            SurfaceProfile first,
+            SurfaceProfile second,
+            float softer,
+            bool heavy)
         {
-            SurfaceProfile first = contact.FirstSurface != null ? contact.FirstSurface : _defaultSurface;
-            SurfaceProfile second = contact.SecondSurface != null ? contact.SecondSurface : _defaultSurface;
-            if (first == null && second == null) return;
-
             float energy = contact.Energy;
-            float softer = Mathf.Min(Hardness(first, second), Hardness(second, first));
-            var presentation = new Presentation { Contact = contact, Heavy = energy * softer >= _heavyEnergy };
+            var presentation = new Presentation { Contact = contact, Heavy = heavy };
 
             presentation.FirstClip = Voice(first, contact.FirstMass, contact, presentation.Heavy, null, out presentation.FirstVolume);
             presentation.SecondClip = Voice(second, contact.SecondMass, contact, presentation.Heavy, presentation.FirstClip, out presentation.SecondVolume);

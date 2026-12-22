@@ -1,7 +1,9 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
 namespace Yu5h1Lib.Tests
@@ -21,10 +23,19 @@ namespace Yu5h1Lib.Tests
         private SurfaceProfile _soft;
         private SurfaceProfile _hard;
         private float _volume;
+        private static int _scenes;
 
-        [SetUp]
-        public void SetUp()
+        /// <summary>Each test starts in an empty scene of its own, whatever an earlier test left loaded.</summary>
+        [UnitySetUp]
+        public IEnumerator SetUp()
         {
+            Scene clean = SceneManager.CreateScene($"SurfaceContactTests{_scenes++}");
+            SceneManager.SetActiveScene(clean);
+            for (int i = SceneManager.sceneCount - 1; i >= 0; i--)
+            {
+                Scene other = SceneManager.GetSceneAt(i);
+                if (other != clean && other.isLoaded) yield return SceneManager.UnloadSceneAsync(other);
+            }
             _volume = AudioListener.volume;
             AudioListener.volume = 0f;
             _soft = Profile("soft", 0.6f, false);
@@ -34,6 +45,7 @@ namespace Yu5h1Lib.Tests
                 Object.DestroyImmediate(leftover.gameObject);
             }
             ContactPresenter.RemoveInstanceCache();
+            Create(new GameObject("Listener")).AddComponent<AudioListener>();
             _presenter = Create<GameObject>(new GameObject("Presenter")).AddComponent<ContactPresenter>();
             _presented.Clear();
             _presenter.Presented += _presented.Add;
@@ -189,10 +201,102 @@ namespace Yu5h1Lib.Tests
             yield return null;
             Assert.AreEqual(1, _presented.Count, "The same pair must not sound twice within the interval.");
 
-            contact.Speed = 5f;
+            contact.Speed = 2.6f;
             _presenter.Report(contact);
             yield return null;
-            Assert.AreEqual(2, _presented.Count, "A much stronger repeat must still sound.");
+            Assert.AreEqual(1, _presented.Count, "A repeat less than three decibels stronger stays quiet.");
+
+            contact.Speed = 3f;
+            _presenter.Report(contact);
+            yield return null;
+            Assert.AreEqual(2, _presented.Count, "A repeat heard as louder must still sound.");
+        }
+
+        [UnityTest]
+        public IEnumerator FirstHeavyStrikeOfAPair_SoundsEvenWhenBarelyStronger()
+        {
+            yield return null;
+            var contact = new SurfaceContact
+            {
+                First = Create<GameObject>(new GameObject("First")),
+                Second = Create<GameObject>(new GameObject("Second")),
+                FirstSurface = _hard, SecondSurface = _hard, FirstMass = BoxMass, Normal = Vector3.up, Speed = 2.5f
+            };
+            _presenter.Report(contact);
+            yield return null;
+            contact.Speed = 3f;
+            _presenter.Report(contact);
+            yield return null;
+
+            Assert.AreEqual(2, _presented.Count);
+            Assert.IsFalse(_presented[0].Heavy);
+            Assert.IsTrue(_presented[1].Heavy);
+        }
+
+        [UnityTest]
+        public IEnumerator TiltedRod_IsHeardWhenItSlapsDownWithoutLettingGo()
+        {
+            Floor(_hard);
+            GameObject rod = Box(1f, _soft);
+            rod.GetComponent<BoxCollider>().size = new Vector3(1f, 0.02f, 0.08f);
+            rod.GetComponent<Rigidbody>().collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            float angle = 35f;
+            rod.transform.SetPositionAndRotation(
+                new Vector3(0f, 1f + 0.5f * Mathf.Sin(angle * Mathf.Deg2Rad) + 0.02f, 0f),
+                Quaternion.Euler(0f, 0f, angle));
+            Physics.SyncTransforms();
+            yield return WaitForPhysics(1.5f);
+
+            float firstTouch = Mathf.Sqrt(2f * -Physics.gravity.y);
+            Assert.That(_presented[0].Contact.Speed, Is.EqualTo(firstTouch).Within(firstTouch * 0.1f));
+            Assert.Greater(_presented.Max(item => item.Contact.Speed), firstTouch * 1.3f);
+        }
+
+        /// <summary>
+        ///   Contacts are read on every step, so what only touches, slides or rolls must stay below the threshold.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator SlidRolledRubbedAndCarriedBodies_StaySilent()
+        {
+            Floor(_hard);
+            Rigidbody shoved = Box(0f, _soft).GetComponent<Rigidbody>();
+            GameObject ball = Create(GameObject.CreatePrimitive(PrimitiveType.Sphere));
+            ball.transform.position = new Vector3(0f, 0.5f, 3f);
+            ball.AddComponent<Surface>().Profile = _soft;
+            ball.AddComponent<RigidbodyContactReporter>();
+            Rigidbody rolled = ball.AddComponent<Rigidbody>();
+            GameObject wall = Floor(_hard);
+            wall.name = "Wall";
+            wall.transform.localScale = new Vector3(20f, 1f, 1f);
+            wall.transform.position = new Vector3(0f, 0.5f, -2f);
+            Rigidbody rubbed = Box(0f, _soft).GetComponent<Rigidbody>();
+            rubbed.position = rubbed.transform.position = new Vector3(0f, BoxSize.y * 0.5f, -2f - 0.5f - BoxSize.z * 0.5f);
+            Rigidbody carrier = Box(0f, _soft).GetComponent<Rigidbody>();
+            carrier.position = carrier.transform.position = new Vector3(0f, BoxSize.y * 0.5f, -6f);
+            Rigidbody load = Box(BoxSize.y, _hard).GetComponent<Rigidbody>();
+            load.position = load.transform.position = new Vector3(0f, BoxSize.y * 1.5f, -6f);
+            Physics.SyncTransforms();
+            yield return WaitForPhysics(1f);
+
+            _presented.Clear();
+            rolled.linearVelocity = Vector3.right * 3f;
+            rolled.angularVelocity = Vector3.back * 6f;
+            float end = Time.fixedTime + 2f;
+            while (Time.fixedTime < end)
+            {
+                shoved.AddForce(Vector3.right * 20f);
+                rubbed.AddForce(Vector3.forward * 5f);
+                rubbed.linearVelocity = new Vector3(2f, rubbed.linearVelocity.y, rubbed.linearVelocity.z);
+                carrier.linearVelocity = new Vector3(1f, carrier.linearVelocity.y, carrier.linearVelocity.z);
+                yield return new WaitForFixedUpdate();
+            }
+            yield return null;
+
+            Assert.Greater(shoved.position.x, 1f);
+            Assert.Greater(rubbed.position.x, 3f);
+            Assert.Greater(load.position.x, 1f);
+            Assert.AreEqual(0, _presented.Count, string.Join("; ",
+                _presented.Select(item => $"{item.Contact.First.name} v={item.Contact.Speed:F2}")));
         }
 
         /// <summary>Stands in for a rule that tells the physics to ignore a pair as soon as it touches.</summary>
