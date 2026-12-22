@@ -14,7 +14,7 @@ namespace Yu5h1Lib
         /// <summary>Null when the side carries no marker.</summary>
         public SurfaceProfile FirstSurface;
         public SurfaceProfile SecondSurface;
-        /// <summary>Kilograms; zero for a side that cannot move.</summary>
+        /// <summary>Kilograms of each side, zero for one that cannot move. They set the pitch of its clips.</summary>
         public float FirstMass;
         public float SecondMass;
         public Vector3 Point;
@@ -22,16 +22,11 @@ namespace Yu5h1Lib
         public Vector3 Normal;
         /// <summary>Speed at which the two sides close in on each other along <see cref="Normal"/>.</summary>
         public float Speed;
-
-        public float EffectiveMass
-        {
-            get
-            {
-                if (FirstMass <= 0f) return SecondMass;
-                if (SecondMass <= 0f) return FirstMass;
-                return FirstMass * SecondMass / (FirstMass + SecondMass);
-            }
-        }
+        /// <summary>
+        ///   Kilograms that take part in this strike, which with <see cref="Speed"/> decides how loud it is. Whoever
+        ///   notices the contact sets it: a body struck at one end brings less than its own mass.
+        /// </summary>
+        public float EffectiveMass;
 
         public float Energy => 0.5f * EffectiveMass * Speed * Speed;
 

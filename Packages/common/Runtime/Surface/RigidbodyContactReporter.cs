@@ -7,8 +7,9 @@ namespace Yu5h1Lib
     ///   Reports the collisions of the rigidbody on this object to <see cref="ContactPresenter"/>, on every physics
     ///   step of a contact and not only its first: a body that touches at one end and then slaps down never stops
     ///   touching. The engine's relative velocity is the one before the step is solved but leaves out spin, so the
-    ///   spin of the body is read before each physics step and added at the contact point. The rigidbody may be added
-    ///   after this component.
+    ///   spin of the body is read before each physics step and added at the contact point. The impulse the engine
+    ///   applied in that step says how much of the body the strike stopped, and an approach without one is no strike.
+    ///   The rigidbody may be added after this component.
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(-10)]
@@ -18,14 +19,21 @@ namespace Yu5h1Lib
         private const float SpawnMuteSeconds = 0.2f;
 
         [SerializeField, Min(0f), Tooltip("Approach speed a contact that was already touching needs; below it a " +
-            "tumbling or dragged body reports approaches that never turn into a strike.")]
+            "pushed or rolling body keeps knocking faintly against what it moves over.")]
         private float _continuingMinSpeed = 1f;
+        [SerializeField, Range(0f, 1f), Tooltip("Share of the momentum the approach speed stands for that the impulse, " +
+            "beyond holding the body up, has to reach. Below it nothing was struck: a body riding a turning platform " +
+            "seems to approach it and is only carried. A rod struck at one end reaches about a quarter.")]
+        private float _minImpulseShare = 0.15f;
 
         private struct Pending
         {
             public SurfaceContact Contact;
             public Collider Own;
             public Collider Other;
+            public float Impulse;
+            public float Step;
+            public bool Continuing;
         }
 
         private readonly List<Pending> _pending = new List<Pending>();
@@ -58,16 +66,19 @@ namespace Yu5h1Lib
 
         private void OnCollisionEnter(Collision collision)
         {
-            Collect(collision, 0f);
+            Collect(collision, false);
         }
 
         private void OnCollisionStay(Collision collision)
         {
-            Collect(collision, _continuingMinSpeed);
+            Collect(collision, true);
         }
 
-        /// <summary>Queues the fastest approaching point of the contact, when one is faster than <paramref name="minSpeed"/>.</summary>
-        private void Collect(Collision collision, float minSpeed)
+        /// <summary>
+        ///   Queues the fastest approaching point of the contact. Colliders of one body that meet the same thing in one
+        ///   step share the strike, so their impulses add up.
+        /// </summary>
+        private void Collect(Collision collision, bool continuing)
         {
             if (!isActiveAndEnabled || _body == null || Time.fixedTime - _enabledAt < SpawnMuteSeconds) return;
 
@@ -76,7 +87,6 @@ namespace Yu5h1Lib
             if (otherBody != null) otherBody.TryGetComponent(out otherReporter);
 
             var best = new Pending();
-            best.Contact.Speed = minSpeed;
             for (int i = 0; i < collision.contactCount; i++)
             {
                 ContactPoint point = collision.GetContact(i);
@@ -104,7 +114,50 @@ namespace Yu5h1Lib
             else best.Contact.Second = best.Other;
             best.Contact.SecondSurface = other != null ? other.Profile : null;
             best.Contact.SecondMass = otherBody != null && !otherBody.isKinematic ? otherBody.mass : 0f;
-            _pending.Add(best);
+            best.Impulse = Mathf.Abs(Vector3.Dot(collision.impulse, best.Contact.Normal));
+            best.Step = Time.fixedTime;
+            best.Continuing = continuing;
+            Add(best);
+        }
+
+        private void Add(Pending contact)
+        {
+            for (int i = _pending.Count - 1; i >= 0; i--)
+            {
+                Pending queued = _pending[i];
+                if (queued.Step != contact.Step || queued.Contact.Second != contact.Contact.Second) continue;
+
+                float impulse = queued.Impulse + contact.Impulse;
+                bool touching = queued.Continuing && contact.Continuing;
+                if (contact.Contact.Speed > queued.Contact.Speed) queued = contact;
+                queued.Impulse = impulse;
+                queued.Continuing = touching;
+                _pending[i] = queued;
+                return;
+            }
+            _pending.Add(contact);
+        }
+
+        /// <summary>
+        ///   Gives the contact the mass its impulse stopped, at most the mass of the two sides together. False when the
+        ///   impulse is too small for the approach to have been a strike, or when the two were already touching and the
+        ///   approach is too slow to be heard over that.
+        /// </summary>
+        private bool Weigh(ref Pending pending)
+        {
+            ref SurfaceContact contact = ref pending.Contact;
+            if (pending.Continuing && contact.Speed < _continuingMinSpeed) return false;
+
+            float mass = contact.SecondMass > 0f
+                ? contact.FirstMass * contact.SecondMass / (contact.FirstMass + contact.SecondMass)
+                : contact.FirstMass;
+            float support = _body.useGravity
+                ? mass * Mathf.Abs(Vector3.Dot(Physics.gravity, contact.Normal)) * Time.fixedDeltaTime
+                : 0f;
+            if (pending.Impulse - support < _minImpulseShare * mass * contact.Speed) return false;
+
+            contact.EffectiveMass = Mathf.Min(mass, pending.Impulse / contact.Speed);
+            return true;
         }
 
         /// <summary>
@@ -115,9 +168,10 @@ namespace Yu5h1Lib
         {
             for (int i = 0; i < _pending.Count; i++)
             {
-                if (IsIgnored(_pending[i].Own, _pending[i].Other)) continue;
+                Pending pending = _pending[i];
+                if (IsIgnored(pending.Own, pending.Other) || !Weigh(ref pending)) continue;
                 ContactPresenter presenter = ContactPresenter.instance;
-                if (presenter != null) presenter.Report(_pending[i].Contact);
+                if (presenter != null) presenter.Report(pending.Contact);
             }
             _pending.Clear();
         }

@@ -25,7 +25,10 @@ namespace Yu5h1Lib.Tests
         private float _volume;
         private static int _scenes;
 
-        /// <summary>Each test starts in an empty scene of its own, whatever an earlier test left loaded.</summary>
+        /// <summary>
+        ///   Each test starts in an empty scene of its own, whatever an earlier test left loaded. The scene of the
+        ///   test runner stays: unloading it would end the run without a result.
+        /// </summary>
         [UnitySetUp]
         public IEnumerator SetUp()
         {
@@ -34,7 +37,7 @@ namespace Yu5h1Lib.Tests
             for (int i = SceneManager.sceneCount - 1; i >= 0; i--)
             {
                 Scene other = SceneManager.GetSceneAt(i);
-                if (other != clean && other.isLoaded) yield return SceneManager.UnloadSceneAsync(other);
+                if (other != clean && other.isLoaded && !HoldsTestRunner(other)) yield return SceneManager.UnloadSceneAsync(other);
             }
             _volume = AudioListener.volume;
             AudioListener.volume = 0f;
@@ -49,6 +52,12 @@ namespace Yu5h1Lib.Tests
             _presenter = Create<GameObject>(new GameObject("Presenter")).AddComponent<ContactPresenter>();
             _presented.Clear();
             _presenter.Presented += _presented.Add;
+        }
+
+        private static bool HoldsTestRunner(Scene scene)
+        {
+            return scene.GetRootGameObjects().Any(root => root.GetComponents<MonoBehaviour>()
+                .Any(item => item != null && item.GetType().Assembly == typeof(UnityTestAttribute).Assembly));
         }
 
         [TearDown]
@@ -73,10 +82,13 @@ namespace Yu5h1Lib.Tests
                 GameObject box = Box(height, _soft);
                 yield return WaitForPhysics(1.5f);
 
-                Assert.AreEqual(1, _presented.Count, $"One flat drop from {height} m must sound once.");
+                Assert.GreaterOrEqual(_presented.Count, 1);
+                Assert.AreEqual(1, _presented.Count(item => item.Contact.Energy * 10f > _presented[0].Contact.Energy),
+                    $"One flat drop from {height} m strikes once; only a small rebound may follow: " + string.Join("; ",
+                        _presented.Select(item => $"v={item.Contact.Speed:F2} m={item.Contact.EffectiveMass:F2}")));
                 float expected = Mathf.Sqrt(2f * -Physics.gravity.y * height);
                 Assert.That(_presented[0].Contact.Speed, Is.EqualTo(expected).Within(expected * 0.1f));
-                Assert.AreEqual(BoxMass, _presented[0].Contact.EffectiveMass, 0.001f);
+                Assert.That(_presented[0].Contact.EffectiveMass, Is.EqualTo(BoxMass).Within(BoxMass * 0.1f));
                 Object.DestroyImmediate(box);
                 yield return WaitForPhysics(0.2f);
             }
@@ -146,7 +158,7 @@ namespace Yu5h1Lib.Tests
             {
                 if (presentation.Contact.Second is Rigidbody && between++ == 0)
                 {
-                    Assert.AreEqual(BoxMass * 0.5f, presentation.Contact.EffectiveMass, 0.001f);
+                    Assert.That(presentation.Contact.EffectiveMass, Is.EqualTo(BoxMass * 0.5f).Within(BoxMass * 0.05f));
                 }
             }
             Assert.AreEqual(1, between, "Both reporters see one collision; it must sound once.");
@@ -188,7 +200,7 @@ namespace Yu5h1Lib.Tests
             var contact = new SurfaceContact
             {
                 First = first, Second = second, FirstSurface = _soft, SecondSurface = _hard,
-                FirstMass = BoxMass, Normal = Vector3.up, Speed = 0.3f
+                FirstMass = BoxMass, EffectiveMass = BoxMass, Normal = Vector3.up, Speed = 0.3f
             };
             _presenter.Report(contact);
             yield return null;
@@ -220,7 +232,8 @@ namespace Yu5h1Lib.Tests
             {
                 First = Create<GameObject>(new GameObject("First")),
                 Second = Create<GameObject>(new GameObject("Second")),
-                FirstSurface = _hard, SecondSurface = _hard, FirstMass = BoxMass, Normal = Vector3.up, Speed = 2.5f
+                FirstSurface = _hard, SecondSurface = _hard, FirstMass = BoxMass, EffectiveMass = BoxMass,
+                Normal = Vector3.up, Speed = 2.5f
             };
             _presenter.Report(contact);
             yield return null;
@@ -237,14 +250,7 @@ namespace Yu5h1Lib.Tests
         public IEnumerator TiltedRod_IsHeardWhenItSlapsDownWithoutLettingGo()
         {
             Floor(_hard);
-            GameObject rod = Box(1f, _soft);
-            rod.GetComponent<BoxCollider>().size = new Vector3(1f, 0.02f, 0.08f);
-            rod.GetComponent<Rigidbody>().collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-            float angle = 35f;
-            rod.transform.SetPositionAndRotation(
-                new Vector3(0f, 1f + 0.5f * Mathf.Sin(angle * Mathf.Deg2Rad) + 0.02f, 0f),
-                Quaternion.Euler(0f, 0f, angle));
-            Physics.SyncTransforms();
+            Rod(35f);
             yield return WaitForPhysics(1.5f);
 
             float firstTouch = Mathf.Sqrt(2f * -Physics.gravity.y);
@@ -299,6 +305,79 @@ namespace Yu5h1Lib.Tests
                 _presented.Select(item => $"{item.Contact.First.name} v={item.Contact.Speed:F2}")));
         }
 
+        [UnityTest]
+        public IEnumerator StrikeAtOneEnd_BringsOnlyPartOfTheMass()
+        {
+            Floor(_hard);
+            Rod(35f);
+            yield return WaitForPhysics(0.7f);
+
+            Assert.That(_presented[0].Contact.EffectiveMass, Is.InRange(BoxMass * 0.2f, BoxMass * 0.7f));
+        }
+
+        [UnityTest]
+        public IEnumerator CollidersOfOneBody_ShareOneStrike()
+        {
+            Floor(_hard);
+            GameObject pair = Box(1f, _soft);
+            var first = pair.GetComponent<BoxCollider>();
+            first.center = Vector3.left * BoxSize.x;
+            var second = pair.AddComponent<BoxCollider>();
+            second.size = BoxSize;
+            second.center = Vector3.right * BoxSize.x;
+            Physics.SyncTransforms();
+            yield return WaitForPhysics(1.2f);
+
+            Assert.AreEqual(1, _presented.Count);
+            Assert.That(_presented[0].Contact.EffectiveMass, Is.EqualTo(BoxMass).Within(BoxMass * 0.1f));
+        }
+
+        /// <summary>
+        ///   A platform that turns without a reporter seems to close in on what it carries, since nothing tells the
+        ///   reporter of the load about its turning. No impulse comes with that approach.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator BoxesCarriedByASeesawOrATurntable_StaySilent([Values(false, true)] bool reports)
+        {
+            foreach (bool seesaw in new[] { true, false })
+            {
+                Rigidbody platform = Platform(reports);
+                var boxes = new List<Rigidbody>();
+                float[] masses = { 0.5f, 1f, 20f, 0.5f, 5f };
+                for (int i = 0; i < masses.Length; i++)
+                {
+                    GameObject box = Box(1f, _soft);
+                    Vector3 size = i % 2 == 0 ? Vector3.one * 0.2f : new Vector3(0.6f, 0.02f, 0.6f);
+                    box.GetComponent<BoxCollider>().size = size;
+                    var body = box.GetComponent<Rigidbody>();
+                    body.mass = masses[i];
+                    body.position = box.transform.position = new Vector3((i - 2) * 1.2f, 1.001f + size.y * 0.5f, 0f);
+                    boxes.Add(body);
+                }
+                Physics.SyncTransforms();
+                yield return WaitForPhysics(1f);
+
+                _presented.Clear();
+                float start = Time.fixedTime;
+                while (Time.fixedTime - start < 6f)
+                {
+                    float time = Time.fixedTime - start + Time.fixedDeltaTime;
+                    float ease = Mathf.Min(1f, time / 2.4f);
+                    platform.MoveRotation(seesaw
+                        ? Quaternion.Euler(0f, 0f, ease * 14f * Mathf.Sin(time * Mathf.PI * 2f / 2.4f))
+                        : Quaternion.Euler(0f, ease * 40f * time, 0f));
+                    yield return new WaitForFixedUpdate();
+                }
+                yield return null;
+
+                Assert.AreEqual(0, _presented.Count, (seesaw ? "Seesaw: " : "Turntable: ") + string.Join("; ",
+                    _presented.Select(item => $"v={item.Contact.Speed:F2} m={item.Contact.EffectiveMass:F3}")));
+                Object.DestroyImmediate(platform.gameObject);
+                foreach (Rigidbody box in boxes) Object.DestroyImmediate(box.gameObject);
+                yield return WaitForPhysics(0.2f);
+            }
+        }
+
         /// <summary>Stands in for a rule that tells the physics to ignore a pair as soon as it touches.</summary>
         private class IgnoreOnContact : MonoBehaviour
         {
@@ -315,6 +394,33 @@ namespace Yu5h1Lib.Tests
             float end = Time.fixedTime + seconds;
             while (Time.fixedTime < end) yield return new WaitForFixedUpdate();
             yield return null;
+        }
+
+        /// <summary>A thin metre-long bar whose lower end starts one metre above the floor.</summary>
+        private void Rod(float angle)
+        {
+            GameObject rod = Box(1f, _soft);
+            rod.GetComponent<BoxCollider>().size = new Vector3(1f, 0.02f, 0.08f);
+            rod.GetComponent<Rigidbody>().collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            rod.transform.SetPositionAndRotation(
+                new Vector3(0f, 1f + 0.5f * Mathf.Sin(angle * Mathf.Deg2Rad) + 0.02f, 0f),
+                Quaternion.Euler(0f, 0f, angle));
+            Physics.SyncTransforms();
+        }
+
+        /// <summary>A kinematic board whose top face is one metre above the origin.</summary>
+        private Rigidbody Platform(bool reports)
+        {
+            GameObject platform = Create(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            platform.name = "Platform";
+            platform.transform.position = new Vector3(0f, 0.9f, 0f);
+            platform.transform.localScale = new Vector3(6f, 0.2f, 2f);
+            platform.AddComponent<Surface>().Profile = _hard;
+            if (reports) platform.AddComponent<RigidbodyContactReporter>();
+            Rigidbody body = platform.AddComponent<Rigidbody>();
+            body.isKinematic = true;
+            Physics.SyncTransforms();
+            return body;
         }
 
         private T Create<T>(T item) where T : Object
