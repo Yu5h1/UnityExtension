@@ -5,7 +5,7 @@ using Object = UnityEngine.Object;
 namespace Yu5h1Lib
 {
     /// <summary>
-    ///   Runtime API for attaching, mirroring and detaching character builder parts on a character hierarchy.
+    ///   Runtime API for attaching, mirroring, releasing and detaching character builder parts on a character hierarchy.
     /// </summary>
     public static class PartAttachment
     {
@@ -39,19 +39,64 @@ namespace Yu5h1Lib
 
             GameObject instance = Object.Instantiate(part.prefab);
             instance.name = part.id;
-            instance.transform.SetParent(bone, false);
-
-            part.GetLocalTransform(mirror, out Vector3 localPos, out Quaternion localRot);
-            instance.transform.localPosition = localPos;
-            instance.transform.localRotation = localRot;
-            instance.transform.localScale = Vector3.one;
 
             var attached = instance.AddComponent<AttachedPart>();
             attached.part = part;
-            attached.targetBone = targetName;
-            attached.isMirrored = mirror;
+            Place(attached, bone, targetName, mirror);
 
             return instance;
+        }
+
+        /// <summary>
+        ///   Lets go of an attached part without destroying it: the instance leaves the character hierarchy,
+        ///   keeps its world pose and its <see cref="AttachedPart"/>, and can be worn again with <see cref="Reattach"/>.
+        /// </summary>
+        public static bool Release(GameObject instance)
+        {
+            if (instance == null || !instance.TryGetComponent(out AttachedPart attached))
+                return false;
+
+            instance.transform.SetParent(null, true);
+            attached.targetBone = null;
+            attached.isMirrored = false;
+            return true;
+        }
+
+        /// <summary>
+        ///   Attaches an existing released instance to a character with the same placement rules as
+        ///   <see cref="Attach"/>. Logs an error and leaves the instance untouched when the bone is not found.
+        /// </summary>
+        public static bool Reattach(GameObject character, GameObject instance, string boneName = null, bool mirror = false)
+        {
+            if (character == null)
+                throw new ArgumentNullException(nameof(character));
+            if (instance == null || !instance.TryGetComponent(out AttachedPart attached) || attached.part == null)
+                return false;
+
+            string targetName = string.IsNullOrEmpty(boneName) ? attached.part.targetBone : boneName;
+            Transform bone = FindBone(character.transform, targetName);
+            if (bone == null)
+            {
+                Debug.LogError($"[PartAttachment] Target bone '{targetName}' not found on character '{character.name}'.");
+                return false;
+            }
+
+            Place(attached, bone, targetName, mirror);
+            return true;
+        }
+
+        private static void Place(AttachedPart attached, Transform bone, string boneName, bool mirror)
+        {
+            Transform placed = attached.transform;
+            placed.SetParent(bone, false);
+
+            attached.part.GetLocalTransform(mirror, out Vector3 localPos, out Quaternion localRot);
+            placed.localPosition = localPos;
+            placed.localRotation = localRot;
+            placed.localScale = Vector3.one;
+
+            attached.targetBone = boneName;
+            attached.isMirrored = mirror;
         }
 
         /// <summary>

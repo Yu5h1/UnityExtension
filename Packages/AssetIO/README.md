@@ -153,6 +153,10 @@ GameObject leftSwordInstance = PartAttachment.Attach(character, swordPart, boneN
 PartAttachment.Detach(character, swordPart);
 // or directly:
 PartAttachment.Detach(swordInstance);
+
+// Let go of a part but keep the instance alive in the world, then wear the same instance again:
+PartAttachment.Release(swordInstance);
+PartAttachment.Reattach(otherCharacter, swordInstance);
 ```
 
 ### Coordinate conversion, mirroring, and limitations
