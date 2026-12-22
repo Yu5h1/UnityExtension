@@ -1,0 +1,18 @@
+{
+    "name": "Yu5h1Lib.UnityTransport",
+    "rootNamespace": "Yu5h1Lib.Transport",
+    "references": [
+        "Yu5h1Lib.Common",
+        "Unity.Networking.Transport",
+        "Unity.Collections"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

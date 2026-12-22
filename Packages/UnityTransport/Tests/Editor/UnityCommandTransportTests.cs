@@ -1,0 +1,334 @@
+// Localhost UDP verification of the Unity Transport adapter, each host on a port the system assigns.
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine.TestTools;
+using Yu5h1Lib.Transport;
+
+namespace Yu5h1Lib.Transport.Tests
+{
+    public class UnityCommandTransportTests
+    {
+        private const float Dt = 1f / 60f;
+
+        private sealed class End
+        {
+            public readonly SynchronizedNetworkClock Clock = new SynchronizedNetworkClock(Dt);
+            public readonly UnityCommandTransport Transport;
+            public readonly List<int> Connected = new List<int>();
+            public readonly List<(int peer, TransportDisconnectReason reason)> Disconnected =
+                new List<(int, TransportDisconnectReason)>();
+            public readonly List<(int peer, TransportChannel channel, byte[] payload)> Messages =
+                new List<(int, TransportChannel, byte[])>();
+            public bool Polling = true;
+
+            public End(UnityCommandTransportOptions options)
+            {
+                Transport = new UnityCommandTransport(options, Clock);
+                Transport.PeerConnected += Connected.Add;
+                Transport.PeerDisconnected += (peer, reason) => Disconnected.Add((peer, reason));
+                Transport.Received += (peer, channel, payload) => Messages.Add((peer, channel, payload));
+            }
+        }
+
+        private readonly List<End> _ends = new List<End>();
+        private Stopwatch _stopwatch;
+        private double _due;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _stopwatch = Stopwatch.StartNew();
+            _due = 0;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            UnityCommandTransport.ShutdownAll();
+            _ends.Clear();
+        }
+
+        private static UnityCommandTransportOptions Options(ushort version = 1, int disconnectTimeout = 5000) =>
+            new UnityCommandTransportOptions(version)
+            {
+                ListenAddress = "127.0.0.1",
+                DisconnectTimeoutMilliseconds = disconnectTimeout,
+                HeartbeatMilliseconds = Math.Min(500, disconnectTimeout / 4)
+            };
+
+        private End Host(UnityCommandTransportOptions options = null, ushort port = 0)
+        {
+            var end = new End(options ?? Options());
+            end.Transport.StartHost(port);
+            _ends.Add(end);
+            return end;
+        }
+
+        private End Join(End host, UnityCommandTransportOptions options = null)
+        {
+            var end = new End(options ?? Options());
+            end.Transport.Connect("127.0.0.1", host.Transport.LocalPort);
+            _ends.Add(end);
+            return end;
+        }
+
+        private void Step()
+        {
+            while (_due <= _stopwatch.Elapsed.TotalSeconds)
+            {
+                foreach (var end in _ends)
+                {
+                    if (end.Polling) end.Clock.Advance();
+                }
+                _due += Dt;
+            }
+            foreach (var end in _ends.ToArray())
+            {
+                if (end.Polling) end.Transport.Poll();
+            }
+            Thread.Sleep(2);
+        }
+
+        private bool Until(Func<bool> condition, double seconds = 5)
+        {
+            double deadline = _stopwatch.Elapsed.TotalSeconds + seconds;
+            while (!condition())
+            {
+                if (_stopwatch.Elapsed.TotalSeconds > deadline) return false;
+                Step();
+            }
+            return true;
+        }
+
+        private void Run(double seconds) => Until(() => false, seconds);
+
+        private (End host, End client) Pair(UnityCommandTransportOptions hostOptions = null, UnityCommandTransportOptions clientOptions = null)
+        {
+            var host = Host(hostOptions);
+            var client = Join(host, clientOptions);
+            Assert.IsTrue(Until(() => host.Connected.Count == 1 && client.Connected.Count == 1), "Both sides announce the peer.");
+            return (host, client);
+        }
+
+        private static byte[] Pattern(int length, int seed)
+        {
+            var bytes = new byte[length];
+            new Random(seed).NextBytes(bytes);
+            return bytes;
+        }
+
+        [Test]
+        public void AClientJoinsByAddressAndBothChannelsCarryBothWays()
+        {
+            var (host, client) = Pair();
+            Assert.AreEqual(1, host.Connected[0]);
+            Assert.AreEqual(TransportPeer.HostPeerId, client.Connected[0]);
+            Assert.IsTrue(client.Transport.IsConnected);
+
+            foreach (var channel in new[] { TransportChannel.ReliableControl, TransportChannel.Unreliable })
+            {
+                client.Transport.Send(TransportPeer.HostPeerId, channel, new byte[] { 1, 2, 3 });
+                host.Transport.Broadcast(channel, new byte[] { 4, 5 });
+                Assert.IsTrue(Until(() => host.Messages.Count == 1 && client.Messages.Count == 1), channel.ToString());
+
+                Assert.AreEqual((1, channel), (host.Messages[0].peer, host.Messages[0].channel));
+                CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, host.Messages[0].payload);
+                Assert.AreEqual((TransportPeer.HostPeerId, channel), (client.Messages[0].peer, client.Messages[0].channel));
+                CollectionAssert.AreEqual(new byte[] { 4, 5 }, client.Messages[0].payload);
+                host.Messages.Clear();
+                client.Messages.Clear();
+            }
+        }
+
+        [Test]
+        public void MessagesLargerThanAPacketArriveWholeOnBothChannels()
+        {
+            var (host, client) = Pair();
+            var large = Pattern(40000, 1);
+
+            host.Transport.Send(1, TransportChannel.ReliableControl, large);
+            Assert.IsTrue(Until(() => client.Messages.Count == 1));
+            CollectionAssert.AreEqual(large, client.Messages[0].payload);
+
+            host.Transport.Send(1, TransportChannel.Unreliable, large);
+            Assert.IsTrue(Until(() => client.Messages.Count == 2));
+            Assert.AreEqual(TransportChannel.Unreliable, client.Messages[1].channel);
+            CollectionAssert.AreEqual(large, client.Messages[1].payload);
+
+            Assert.Throws<ArgumentException>(() => host.Transport.Send(1, TransportChannel.ReliableControl, new byte[70000]));
+        }
+
+        [Test]
+        public void ReliableMessagesBeyondTheSendWindowAllArriveInOrder()
+        {
+            var (host, client) = Pair();
+
+            for (int i = 0; i < 300; i++)
+            {
+                var payload = Pattern(i % 7 == 0 ? 5000 : 40, i);
+                BitConverter.GetBytes(i).CopyTo(payload, 0);
+                client.Transport.Send(TransportPeer.HostPeerId, TransportChannel.ReliableControl, payload);
+            }
+
+            Assert.IsTrue(Until(() => host.Messages.Count == 300, 20), $"{host.Messages.Count} of 300 arrived.");
+            CollectionAssert.AreEqual(Enumerable.Range(0, 300), host.Messages.Select(m => BitConverter.ToInt32(m.payload, 0)));
+            Assert.IsTrue(host.Messages.All(m => m.payload.Length == (BitConverter.ToInt32(m.payload, 0) % 7 == 0 ? 5000 : 40)));
+        }
+
+        [Test]
+        public void AnotherProtocolVersionIsRefusedWithThatReason()
+        {
+            var host = Host(Options(version: 2));
+            var client = Join(host, Options(version: 1));
+
+            Assert.IsTrue(Until(() => client.Disconnected.Count == 1));
+            Run(0.3);
+
+            Assert.AreEqual((TransportPeer.HostPeerId, TransportDisconnectReason.VersionMismatch), client.Disconnected[0]);
+            Assert.IsEmpty(client.Connected);
+            Assert.IsEmpty(host.Connected);
+            Assert.IsEmpty(host.Disconnected);
+            Assert.IsFalse(client.Transport.IsConnected);
+        }
+
+        [Test]
+        public void AThirdPlayerIsRefusedAndTheSeatFreesWhenTheSecondLeaves()
+        {
+            var (host, client) = Pair();
+
+            var third = Join(host);
+            Assert.IsTrue(Until(() => third.Disconnected.Count == 1));
+            Assert.AreEqual(TransportDisconnectReason.HostFull, third.Disconnected[0].reason);
+            Assert.AreEqual(1, host.Connected.Count);
+
+            client.Transport.Shutdown();
+            Assert.IsTrue(Until(() => host.Disconnected.Count == 1));
+            Assert.AreEqual((1, TransportDisconnectReason.LocalShutdown), host.Disconnected[0]);
+            Assert.IsEmpty(client.Disconnected, "Leaving raises nothing on the side that left.");
+
+            var next = Join(host);
+            Assert.IsTrue(Until(() => next.Connected.Count == 1 && host.Connected.Count == 2));
+            Assert.AreEqual(1, host.Connected[1]);
+        }
+
+        [Test]
+        public void AHostThatLeavesIsReportedAsLeavingGracefully()
+        {
+            var (host, client) = Pair();
+
+            host.Transport.Shutdown();
+
+            Assert.IsTrue(Until(() => client.Disconnected.Count == 1));
+            Assert.AreEqual((TransportPeer.HostPeerId, TransportDisconnectReason.HostLeftGracefully), client.Disconnected[0]);
+        }
+
+        [Test]
+        public void ASilentHostAndASilentClientAreReportedAsTimedOut()
+        {
+            var (host, client) = Pair(Options(disconnectTimeout: 800), Options(disconnectTimeout: 800));
+
+            host.Polling = false;
+            Assert.IsTrue(Until(() => client.Disconnected.Count == 1));
+            Assert.AreEqual(TransportDisconnectReason.ConnectionTimedOut, client.Disconnected[0].reason);
+            host.Transport.Shutdown();
+
+            var (secondHost, secondClient) = (Host(Options(disconnectTimeout: 800)), (End)null);
+            secondClient = Join(secondHost, Options(disconnectTimeout: 800));
+            Assert.IsTrue(Until(() => secondHost.Connected.Count == 1));
+            secondClient.Polling = false;
+            Assert.IsTrue(Until(() => secondHost.Disconnected.Count == 1));
+            Assert.AreEqual(TransportDisconnectReason.ConnectionTimedOut, secondHost.Disconnected[0].reason);
+        }
+
+        [Test]
+        public void AnAddressNobodyListensOnIsReportedAsTimedOut()
+        {
+            var host = Host();
+            ushort port = host.Transport.LocalPort;
+            host.Transport.Shutdown();
+
+            var options = Options();
+            options.ConnectAttemptMilliseconds = 100;
+            options.ConnectAttempts = 3;
+            var client = new End(options);
+            client.Transport.Connect("127.0.0.1", port);
+            _ends.Add(client);
+
+            Assert.IsTrue(Until(() => client.Disconnected.Count == 1));
+            Assert.AreEqual(TransportDisconnectReason.ConnectionTimedOut, client.Disconnected[0].reason);
+            Assert.IsEmpty(client.Connected);
+            Assert.Throws<ArgumentException>(() => client.Transport.Connect("not-an-address", port));
+        }
+
+        [Test]
+        public void ShuttingDownReleasesThePortAndEveryEndpoint()
+        {
+            var (host, client) = Pair();
+            ushort port = host.Transport.LocalPort;
+            Assert.AreEqual(2, UnityCommandTransport.LiveCount);
+
+            UnityCommandTransport.ShutdownAll();
+            Assert.AreEqual(0, UnityCommandTransport.LiveCount);
+            Assert.IsFalse(host.Transport.IsConnected);
+            _ends.Clear();
+
+            var (again, rejoined) = (Host(null, port), (End)null);
+            Assert.AreEqual(port, again.Transport.LocalPort);
+            rejoined = Join(again);
+            Assert.IsTrue(Until(() => rejoined.Connected.Count == 1));
+        }
+
+        [UnityTest]
+        public IEnumerator AScriptReloadAndLeavingPlayModeReleaseThePort()
+        {
+            const string key = "Yu5h1Lib.Transport.Tests.Port";
+            SessionState.SetInt(key, Host().Transport.LocalPort);
+
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+            var reloaded = new End(Options());
+            reloaded.Transport.StartHost((ushort)SessionState.GetInt(key, 0));
+            Assert.AreEqual(SessionState.GetInt(key, 0), reloaded.Transport.LocalPort, "The reload released the port.");
+            reloaded.Transport.Shutdown();
+
+            yield return new EnterPlayMode();
+            var playing = new End(Options());
+            playing.Transport.StartHost((ushort)SessionState.GetInt(key, 0));
+
+            yield return new ExitPlayMode();
+            Assert.AreEqual(0, UnityCommandTransport.LiveCount, "Leaving Play Mode released every endpoint.");
+            var editing = new End(Options());
+            editing.Transport.StartHost((ushort)SessionState.GetInt(key, 0));
+            Assert.AreEqual(SessionState.GetInt(key, 0), editing.Transport.LocalPort);
+            SessionState.EraseInt(key);
+        }
+
+        [Test]
+        public void TheClientFindsTheHostTickAcrossALargeOffset()
+        {
+            var host = Host();
+            for (int i = 0; i < 5000; i++) host.Clock.Advance();
+            var client = Join(host);
+            Assert.IsTrue(Until(() => client.Connected.Count == 1));
+            Assert.Greater(client.Clock.Tick, 4900u, "The clock is already set when the peer is announced.");
+
+            uint previous = client.Clock.Tick;
+            double until = _stopwatch.Elapsed.TotalSeconds + 3;
+            while (_stopwatch.Elapsed.TotalSeconds < until)
+            {
+                Step();
+                Assert.GreaterOrEqual(client.Clock.Tick, previous);
+                previous = client.Clock.Tick;
+            }
+
+            Assert.AreEqual((double)host.Clock.Tick, client.Clock.Tick, 3.0);
+        }
+    }
+}

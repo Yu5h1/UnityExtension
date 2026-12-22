@@ -1,0 +1,20 @@
+{
+  "name": "com.yu5h1.unitytransport",
+  "displayName": "Yu5h1Lib.UnityTransport",
+  "version": "0.1.0",
+  "unity": "6000.6",
+  "description": "ICommandTransport over Unity Transport: direct IP:Port hosting and joining, reliable and unreliable channels with fragmentation, version and player-count checks, and host clock synchronization",
+  "dependencies": {
+    "com.yu5h1.common": "1.0.0",
+    "com.unity.transport": "6.6.0"
+  },
+  "keywords": [
+    "network",
+    "transport"
+  ],
+  "author": {
+    "name": "Yu5h1",
+    "url": "https://github.com/Yu5h1",
+    "email": "jenyu5h10415@gmail.com"
+  }
+}

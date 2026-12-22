@@ -17,7 +17,11 @@ namespace Yu5h1Lib.Transport
     {
         LocalShutdown,
         HostLeftGracefully,
-        ConnectionTimedOut
+        ConnectionTimedOut,
+        /// <summary>The host runs a different protocol version and refused the connection.</summary>
+        VersionMismatch,
+        /// <summary>The host already has all the players it admits.</summary>
+        HostFull
     }
 
     /// <summary>
