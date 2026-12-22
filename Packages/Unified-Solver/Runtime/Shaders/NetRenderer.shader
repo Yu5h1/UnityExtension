@@ -47,6 +47,7 @@ Shader "UnifiedSolver/NetRenderer"
             };
 
             StructuredBuffer<Particle> _Particles;
+            float4 _SolverOrigin;   // simulation origin (world, global); particles hold positions relative to it
             int _ParticleOffset;
             int _ResolutionX;
             int _ResolutionY;
@@ -80,7 +81,7 @@ Shader "UnifiedSolver/NetRenderer"
             // Fetch world position of a grid particle by its flat index.
             float3 GetPos(int flatIndex)
             {
-                return _Particles[_ParticleOffset + flatIndex].position;
+                return _Particles[_ParticleOffset + flatIndex].position + _SolverOrigin.xyz;
             }
 
             float ProceduralNetMask(float2 uv)
@@ -246,6 +247,7 @@ Shader "UnifiedSolver/NetRenderer"
             };
 
             StructuredBuffer<Particle> _Particles;
+            float4 _SolverOrigin;   // simulation origin (world, global); particles hold positions relative to it
             int _ParticleOffset;
             sampler2D _NetMap;
             float _UseNetTexture;
@@ -304,7 +306,7 @@ Shader "UnifiedSolver/NetRenderer"
 
             v2f vert(appdata_base v, uint vertexID : SV_VertexID)
             {
-                float3 worldPos = _Particles[_ParticleOffset + (int)vertexID].position;
+                float3 worldPos = _Particles[_ParticleOffset + (int)vertexID].position + _SolverOrigin.xyz;
                 v.vertex = float4(worldPos, 1.0);
 
                 v2f o;

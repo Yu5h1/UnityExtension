@@ -49,6 +49,9 @@ namespace Yu5h1Lib.UnifiedSolver
         bool _reportedMissingMedium;
         ComputeBuffer _sleepState;
         ComputeBuffer _sleepPose;
+        // The solver whose OriginRebased this runner listens to (SolverSpace).
+        SolverManager _rebaseSolver;
+        int _rebaseSleepPoseKernel = -1;
         bool _reportedMissingCompute;
         bool _reportedModifiers;
         bool _reportedNeutralDensity;
@@ -275,6 +278,9 @@ namespace Yu5h1Lib.UnifiedSolver
             _volumeCount = 0;
             _mediumEffectCount = 0;
             _boundsEffectCount = 0;
+            // Volume centres go to the GPU in buffer space, relative to the
+            // solver's simulation origin; the CPU tests below stay in world.
+            Vector3 simOrigin = SolverSpace.Origin(_emitter.Solver);
 
             // Decided once per upload and not per effect: whether this emitter
             // can be asked to live inside the Contain volumes at all depends on
@@ -309,7 +315,7 @@ namespace Yu5h1Lib.UnifiedSolver
 
                     var entry = new SolverVolumeGPU
                     {
-                        center = volume.Center,
+                        center = volume.Center - simOrigin,
                         shape = (float)volume.Kind,
                         halfExtents = volume.HalfExtents,
                         effectType =
@@ -530,7 +536,9 @@ namespace Yu5h1Lib.UnifiedSolver
                 _boundsEffectCount);
             _runtimeCompute.SetVector(
                 "_SpawnCenter",
-                emitterTransform.position);
+                SolverSpace.ToSim(
+                    _emitter.Solver,
+                    emitterTransform.position));
             _runtimeCompute.SetVector(
                 "_SpawnAxisX",
                 emitterTransform.right * half.x);
@@ -688,6 +696,7 @@ namespace Yu5h1Lib.UnifiedSolver
             }
 
             _targetCount = 0;
+            Vector3 simOrigin = SolverSpace.Origin(_emitter.Solver);
             for (int i = 0; i < targets.Count; i++)
             {
                 SolverMotionTarget target = targets[i];
@@ -697,7 +706,7 @@ namespace Yu5h1Lib.UnifiedSolver
                 _targetData[_targetCount++] =
                     new SolverMotionTargetGPU
                     {
-                        position = target.Position,
+                        position = target.Position - simOrigin,
                         mode = (float)target.mode,
                         direction = target.Direction,
                         radius = Mathf.Max(0f, target.radius)
@@ -862,7 +871,65 @@ namespace Yu5h1Lib.UnifiedSolver
             _sleepPose.SetData(
                 new Vector3[
                     instances * SleepPoseStride]);
+            SubscribeRebased();
             return true;
+        }
+
+        // A sleeping body is held at its recorded pose, which is in buffer
+        // space. When the solver's simulation origin moves, the particles are
+        // shifted by the move; the poses must be shifted by the same amount,
+        // or every sleeper would be pulled the whole distance (or woken).
+        void SubscribeRebased()
+        {
+            SolverManager solver = _emitter != null
+                ? _emitter.Solver
+                : null;
+            if (solver == _rebaseSolver)
+                return;
+            UnsubscribeRebased();
+            if (SolverSpace.SubscribeRebased(
+                    solver,
+                    OnOriginRebased))
+            {
+                _rebaseSolver = solver;
+            }
+        }
+
+        void UnsubscribeRebased()
+        {
+            if (_rebaseSolver == null)
+                return;
+            SolverSpace.UnsubscribeRebased(
+                _rebaseSolver,
+                OnOriginRebased);
+            _rebaseSolver = null;
+        }
+
+        void OnOriginRebased(Vector3 delta)
+        {
+            if (_sleepPose == null ||
+                _runtimeCompute == null ||
+                _rebaseSleepPoseKernel < 0)
+            {
+                return;
+            }
+            _runtimeCompute.SetVector(
+                "_RebaseDelta",
+                delta);
+            _runtimeCompute.SetInt(
+                "_RebaseCount",
+                _sleepPose.count);
+            _runtimeCompute.SetBuffer(
+                _rebaseSleepPoseKernel,
+                "_SleepPose",
+                _sleepPose);
+            _runtimeCompute.Dispatch(
+                _rebaseSleepPoseKernel,
+                Mathf.CeilToInt(
+                    _sleepPose.count /
+                    (float)ThreadsPerGroup),
+                1,
+                1);
         }
 
         void DispatchOscillation(
@@ -1039,11 +1106,18 @@ namespace Yu5h1Lib.UnifiedSolver
             _boundsKernel =
                 _runtimeCompute.FindKernel(
                     "ApplyBounds");
+            _rebaseSleepPoseKernel =
+                _runtimeCompute.HasKernel(
+                    "RebaseSleepPose")
+                    ? _runtimeCompute.FindKernel(
+                        "RebaseSleepPose")
+                    : -1;
             return true;
         }
 
         void OnDestroy()
         {
+            UnsubscribeRebased();
             if (_runtimeCompute != null)
                 Destroy(_runtimeCompute);
             _runtimeCompute = null;

@@ -118,6 +118,10 @@ namespace Yu5h1Lib.UnifiedSolver
 
         /// <summary>
         ///   Where a parked particle sits. Unique per global particle index.
+        ///   A position in the particle buffer, so relative to the solver's
+        ///   simulation origin when it has one (SolverSpace); written as is,
+        ///   never converted. A rebase shifts parked particles by tens of
+        ///   metres, which still leaves them far from everything.
         /// </summary>
         internal static Vector3 ParkPosition(int globalParticleIndex)
         {

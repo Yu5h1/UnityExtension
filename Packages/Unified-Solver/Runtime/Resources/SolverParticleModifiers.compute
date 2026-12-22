@@ -6,6 +6,7 @@
 #pragma kernel ApplyMedium
 #pragma kernel ApplyLocomotion
 #pragma kernel ApplyBounds
+#pragma kernel RebaseSleepPose
 
 #include "../Shaders/SolverBodyFrameTypes.hlsl"
 
@@ -2349,4 +2350,18 @@ void ApplyBounds(
     }
 
     _Lifecycle[instanceIndex] = life;
+}
+
+// The solver's simulation origin moved by _RebaseDelta: the particles were
+// shifted by -_RebaseDelta, so the poses sleeping bodies are held at move
+// with them. Every entry, asleep or not (an unused one is never read).
+float3 _RebaseDelta;
+uint _RebaseCount;
+
+[numthreads(64, 1, 1)]
+void RebaseSleepPose(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _RebaseCount)
+        return;
+    _SleepPose[id.x] -= _RebaseDelta;
 }
