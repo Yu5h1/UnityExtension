@@ -36,6 +36,8 @@ void FixedUpdate()
 - 主機兩次 `Advance()` 相隔超過 `StallThresholdSeconds` 時視為停頓：主機時鐘直接前進到現在（扣掉 `CatchUpSeconds`，也就是之後會自己補跑的時間，Unity 設為 `Time.maximumDeltaTime`）並觸發 `HostStalled`。客戶端時鐘因此不必停下來等。停頓超過 `DisconnectTimeoutMilliseconds` 仍可能斷線。
 - 主機上遲遲沒完成握手的連線，超過 `HandshakeTimeoutMilliseconds` 就以 `Reject` 收回座位，不觸發事件。
 - 某個對象待送的可靠資料超過 `MaxReliableBacklogBytes`（通常是它不再確認），下一次 `Poll` 將它斷線，原因為 `ConnectionTimedOut`。
+- 主機在最後一個連線離開後，下一次 `Poll` 換一個新的 socket，連接埠不變，不觸發事件。原因是 Unity Transport 6.6.0 的缺陷：`UDPNetworkInterface.ReceiveJob` 遇到失敗的接收完成就跳過，不歸還那塊接收緩衝區；Windows 對「送往已關閉連接埠」的每個封包回報一次接收失敗。累積到 `receiveQueueCapacity`（512）後主機收不到任何封包。對方沒有道別就消失（程序被結束）時最容易發生。
+- 限制：`MaxClients` 大於 1 時，只要還有人連著就不換 socket，這段期間離開的人用掉的緩衝區要等全部離開後才收回。
 
 ## 預設值（暫定，待實機調整）
 

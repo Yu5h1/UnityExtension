@@ -5,6 +5,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
@@ -95,6 +96,14 @@ namespace Yu5h1Lib.Transport.Tests
                 if (end.Polling) end.Transport.Poll();
             }
             Thread.Sleep(2);
+        }
+
+        /// <summary>Closes the socket as a killed process does: nothing is said to the other side.</summary>
+        private void Vanish(End end)
+        {
+            typeof(UnityCommandTransport).GetMethod("Close", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(end.Transport, null);
+            _ends.Remove(end);
         }
 
         private bool Until(Func<bool> condition, double seconds = 5)
@@ -272,6 +281,49 @@ namespace Yu5h1Lib.Transport.Tests
             var next = Join(host);
             Assert.IsTrue(Until(() => next.Connected.Count == 1 && host.Connected.Count == 2));
             Assert.AreEqual(1, host.Connected[1]);
+        }
+
+        [Test]
+        public void AHostStaysReachableWhenPlayersVanishWithoutLeaving()
+        {
+            var host = Host(Options(disconnectTimeout: 6000));
+            ushort port = host.Transport.LocalPort;
+            for (int round = 1; round <= 3; round++)
+            {
+                var player = Join(host, Options(disconnectTimeout: 6000));
+                Assert.IsTrue(Until(() => player.Connected.Count == 1 && host.Connected.Count == round), $"Player {round} joins.");
+                Vanish(player);
+
+                // Each datagram to a closed port costs Unity Transport one of its 512 receive buffers on Windows.
+                for (int i = 0; i < 300; i++)
+                {
+                    host.Transport.Send(1, TransportChannel.Unreliable, new byte[16]);
+                    Step();
+                }
+                Assert.IsTrue(Until(() => host.Disconnected.Count == round, 10), $"Player {round} times out.");
+                Assert.AreEqual((1, TransportDisconnectReason.ConnectionTimedOut), host.Disconnected[round - 1]);
+            }
+
+            var last = Join(host);
+            Assert.IsTrue(Until(() => last.Connected.Count == 1 && host.Connected.Count == 4), "The next player joins.");
+            Assert.AreEqual(port, host.Transport.LocalPort);
+        }
+
+        [Test]
+        public void APlayerLeavingDoesNotDisturbAnotherStillConnected()
+        {
+            var hostOptions = Options();
+            hostOptions.MaxClients = 2;
+            var (host, first) = Pair(hostOptions);
+            var second = Join(host);
+            Assert.IsTrue(Until(() => second.Connected.Count == 1 && host.Connected.Count == 2));
+
+            first.Transport.Shutdown();
+            Assert.IsTrue(Until(() => host.Disconnected.Count == 1));
+            host.Transport.Send(2, TransportChannel.ReliableControl, new byte[] { 7 });
+
+            Assert.IsTrue(Until(() => second.Messages.Count == 1));
+            Assert.IsEmpty(second.Disconnected);
         }
 
         [Test]

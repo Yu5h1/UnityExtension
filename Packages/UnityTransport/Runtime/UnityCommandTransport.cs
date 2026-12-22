@@ -89,6 +89,8 @@ namespace Yu5h1Lib.Transport
         private NetworkPipeline _unreliable;
         private bool _welcomed;
         private double _nextPingAt;
+        private NetworkEndpoint _listenEndpoint;
+        private bool _socketWorn;
 
         public UnityCommandTransport(UnityCommandTransportOptions options, SynchronizedNetworkClock clock)
         {
@@ -125,11 +127,13 @@ namespace Yu5h1Lib.Transport
             Open();
             IsHost = true;
             if (_clock.FollowsHost) _clock.Reset();
-            if (_driver.Bind(endpoint) != 0 || _driver.Listen() != 0)
+            if (!Listen(endpoint))
             {
                 Close();
                 throw new InvalidOperationException($"Cannot listen on {_options.ListenAddress}:{port}.");
             }
+            endpoint.Port = LocalPort;
+            _listenEndpoint = endpoint;
         }
 
         public void Connect(string address, ushort port)
@@ -216,6 +220,7 @@ namespace Yu5h1Lib.Transport
                 {
                     _driver.Disconnect(peer.Connection);
                     _peers.RemoveAt(i);
+                    _socketWorn = IsHost;
                     continue;
                 }
                 if (peer.Overflowed)
@@ -235,6 +240,7 @@ namespace Yu5h1Lib.Transport
             }
             if (!IsHost && _welcomed && now >= _nextPingAt) SendPing(now);
             _driver.ScheduleFlushSend().Complete();
+            if (_socketWorn && _peers.Count == 0) RenewHostSocket();
         }
 
         /// <summary>
@@ -278,7 +284,26 @@ namespace Yu5h1Lib.Transport
             _peers.Clear();
             _welcomed = false;
             _nextPingAt = 0;
+            _socketWorn = false;
             Live.Remove(this);
+        }
+
+        private bool Listen(NetworkEndpoint endpoint) => _driver.Bind(endpoint) == 0 && _driver.Listen() == 0;
+
+        /// <summary>
+        /// Replaces the host's socket, keeping its port. Unity Transport never takes back the buffer of a failed
+        /// receive, and Windows fails one for every datagram sent to a port that has closed, so each departed player
+        /// costs buffers until the host hears nobody. Only a new socket has them all again, and swapping it goes
+        /// unnoticed while nobody is connected.
+        /// </summary>
+        private void RenewHostSocket()
+        {
+            _driver.ScheduleUpdate().Complete();
+            Close();
+            Open();
+            if (Listen(_listenEndpoint)) return;
+            Close();
+            Debug.LogError($"Cannot listen on port {_listenEndpoint.Port} again; nobody can join until the host restarts.");
         }
 
         private void AcceptConnections()
@@ -479,6 +504,7 @@ namespace Yu5h1Lib.Transport
             }
 
             _peers.Remove(peer);
+            _socketWorn = true;
             if (!peer.Announced) return;
             PeerDisconnected?.Invoke(peer.Id, byRemote
                 ? TransportDisconnectReason.LocalShutdown
