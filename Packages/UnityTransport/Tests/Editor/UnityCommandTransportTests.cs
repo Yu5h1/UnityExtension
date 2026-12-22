@@ -286,39 +286,95 @@ namespace Yu5h1Lib.Transport.Tests
         }
 
         /// <summary>
-        /// The request is sent before the host polls, so one update carries both the departure and the arrival.
+        /// A newcomer's request and the previous player's departure can reach the host in one update. While the
+        /// leaver's traffic is still unanswered Unity Transport then breaks the new connection as well, so the
+        /// newcomer may have to try again, and logs an exception from its own send job. A player who vanished while
+        /// the host stalled still counts until the host has waited out the timeout after reading what they had sent.
         /// </summary>
-        /// <summary>
-        /// The request is sent before the host polls, so one update carries both the departure and the arrival. While
-        /// the leaver's traffic is still unanswered Unity Transport breaks the new connection as well, and logs an
-        /// exception from its own send job.
-        /// </summary>
-        [TestCase(0.0)]
-        [TestCase(0.5)]
-        public void APlayerArrivingAsAnotherLeavesFindsTheSeatFree(double settle)
+        [TestCase(0.0, 0, 0.0, false, TestName = "SeatIsFree_ArrivalAtOnce")]
+        [TestCase(0.0, 5, 0.0, false, TestName = "SeatIsFree_ArrivalFiveMillisecondsLater")]
+        [TestCase(0.5, 0, 0.0, false, TestName = "SeatIsFree_ArrivalAfterASettledPlayerLeaves")]
+        [TestCase(0.0, 0, 1.0, false, TestName = "SeatIsFree_LeftAndArrivedWhileTheHostStalled")]
+        [TestCase(0.5, 0, 1.0, false, TestName = "SeatIsFree_SettledLeftAndArrivedWhileTheHostStalled")]
+        [TestCase(0.5, 0, 0.0, true, TestName = "SeatIsFree_ArrivalAfterATimeout")]
+        [TestCase(0.5, 0, 1.0, true, TestName = "SeatIsFree_TimedOutAndArrivedWhileTheHostStalled")]
+        public void APlayerArrivingAsAnotherLeavesFindsTheSeatFree(double settle, int delay, double stall, bool vanishes)
         {
-            LogAssert.ignoreFailingMessages = settle == 0;
-            var (host, client) = Pair();
+            LogAssert.ignoreFailingMessages = !vanishes;
+            var (host, client) = Pair(Options(disconnectTimeout: vanishes ? 500 : 5000));
             if (settle > 0) Run(settle);
-            client.Transport.Shutdown();
-            _ends.Remove(client);
+            if (vanishes)
+            {
+                Vanish(client);
+                if (stall <= 0) Assert.IsTrue(Until(() => host.Disconnected.Count == 1), "The host times the player out.");
+            }
+            else
+            {
+                client.Transport.Shutdown();
+                _ends.Remove(client);
+            }
+            if (delay > 0) Thread.Sleep(delay);
+            host.Polling = false;
             var next = Join(host);
             next.Transport.Poll();
             Thread.Sleep(20);
+            if (stall > 0) Run(stall);
+            host.Polling = true;
 
             Assert.IsTrue(Until(() => next.Connected.Count == 1 || next.Disconnected.Count == 1), "The newcomer is answered.");
-            Assert.AreEqual(1, host.Disconnected.Count, "The host is told the first player left.");
-            Assert.AreEqual((1, TransportDisconnectReason.ConnectionTimedOut), host.Disconnected[0]);
             if (next.Connected.Count == 0)
             {
-                Assert.AreEqual(0.0, settle, "A newcomer fails only while the leaver's traffic is still unanswered.");
-                Assert.AreEqual((TransportPeer.HostPeerId, TransportDisconnectReason.ConnectionTimedOut), next.Disconnected[0]);
+                var told = vanishes ? TransportDisconnectReason.HostFull : TransportDisconnectReason.ConnectionTimedOut;
+                Assert.AreEqual((TransportPeer.HostPeerId, told), next.Disconnected[0]);
+                Assert.IsTrue(Until(() => host.Disconnected.Count == 1), "The host lets the first player go.");
                 next = Join(host);
             }
-
             Assert.IsTrue(Until(() => next.Connected.Count == 1 && host.Connected.Count == 2),
                 $"The newcomer joins: {string.Join(",", next.Disconnected)}");
+            Run(1.0);
+
             Assert.AreEqual(1, host.Connected[1]);
+            Assert.AreEqual(1, host.Disconnected.Count, "The host is told exactly once that the first player left.");
+            Assert.AreEqual(1, host.Disconnected[0].peer);
+        }
+
+        /// <summary>
+        /// The host seats new connections after reading the events, and Unity Transport discards data from a
+        /// connection that is not seated yet. A newcomer sends nothing until the host has welcomed it.
+        /// </summary>
+        [Test]
+        public void AHostThatStalledLosesNothingFromANewcomer()
+        {
+            var discarded = 0;
+            UnityEngine.Application.LogCallback count = (message, stack, type) =>
+            {
+                if (message.Contains("had not been accepted yet")) discarded++;
+            };
+            UnityEngine.Application.logMessageReceived += count;
+            try
+            {
+                var host = Host();
+                host.Polling = false;
+                var client = Join(host);
+                client.Transport.PeerConnected += peer =>
+                {
+                    for (int i = 0; i < 3; i++) client.Transport.Send(peer, TransportChannel.ReliableControl, Pattern(8, i));
+                };
+                for (int i = 0; i < 3; i++) client.Transport.Send(TransportPeer.HostPeerId, TransportChannel.ReliableControl, Pattern(8, 9));
+                Run(1.0);
+                host.Polling = true;
+
+                Assert.IsTrue(Until(() => host.Messages.Count >= 3), "What the newcomer sends on joining arrives.");
+                Run(0.5);
+
+                Assert.AreEqual(3, host.Messages.Count);
+                for (int i = 0; i < 3; i++) CollectionAssert.AreEqual(Pattern(8, i), host.Messages[i].payload);
+                Assert.AreEqual(0, discarded);
+            }
+            finally
+            {
+                UnityEngine.Application.logMessageReceived -= count;
+            }
         }
 
         /// <summary>Each datagram to a closed port costs Unity Transport one of its 512 receive buffers on Windows.</summary>
