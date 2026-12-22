@@ -285,6 +285,43 @@ namespace Yu5h1Lib.Transport.Tests
             Assert.AreEqual(1, host.Connected[1]);
         }
 
+        /// <summary>
+        /// The request is sent before the host polls, so one update carries both the departure and the arrival.
+        /// </summary>
+        /// <summary>
+        /// The request is sent before the host polls, so one update carries both the departure and the arrival. While
+        /// the leaver's traffic is still unanswered Unity Transport breaks the new connection as well, and logs an
+        /// exception from its own send job.
+        /// </summary>
+        [TestCase(0.0)]
+        [TestCase(0.5)]
+        public void APlayerArrivingAsAnotherLeavesFindsTheSeatFree(double settle)
+        {
+            LogAssert.ignoreFailingMessages = settle == 0;
+            var (host, client) = Pair();
+            if (settle > 0) Run(settle);
+            client.Transport.Shutdown();
+            _ends.Remove(client);
+            var next = Join(host);
+            next.Transport.Poll();
+            Thread.Sleep(20);
+
+            Assert.IsTrue(Until(() => next.Connected.Count == 1 || next.Disconnected.Count == 1), "The newcomer is answered.");
+            Assert.AreEqual(1, host.Disconnected.Count, "The host is told the first player left.");
+            Assert.AreEqual((1, TransportDisconnectReason.ConnectionTimedOut), host.Disconnected[0]);
+            if (next.Connected.Count == 0)
+            {
+                Assert.AreEqual(0.0, settle, "A newcomer fails only while the leaver's traffic is still unanswered.");
+                Assert.AreEqual((TransportPeer.HostPeerId, TransportDisconnectReason.ConnectionTimedOut), next.Disconnected[0]);
+                next = Join(host);
+            }
+
+            Assert.IsTrue(Until(() => next.Connected.Count == 1 && host.Connected.Count == 2),
+                $"The newcomer joins: {string.Join(",", next.Disconnected)}");
+            Assert.AreEqual(1, host.Connected[1]);
+        }
+
+        /// <summary>Each datagram to a closed port costs Unity Transport one of its 512 receive buffers on Windows.</summary>
         [Test]
         public void AHostStaysReachableWhenPlayersVanishWithoutLeaving()
         {
@@ -296,7 +333,6 @@ namespace Yu5h1Lib.Transport.Tests
                 Assert.IsTrue(Until(() => player.Connected.Count == 1 && host.Connected.Count == round), $"Player {round} joins.");
                 Vanish(player);
 
-                // Each datagram to a closed port costs Unity Transport one of its 512 receive buffers on Windows.
                 for (int i = 0; i < 300; i++)
                 {
                     host.Transport.Send(1, TransportChannel.Unreliable, new byte[16]);

@@ -209,7 +209,6 @@ namespace Yu5h1Lib.Transport
                 return;
             }
             _driver.ScheduleUpdate().Complete();
-            if (IsHost) AcceptConnections();
 
             while (_driver.IsCreated)
             {
@@ -222,6 +221,9 @@ namespace Yu5h1Lib.Transport
                 else if (type == NetworkEvent.Type.Disconnect) HandleDisconnect(peer, (DisconnectReason)reader.ReadByte());
             }
             if (!_driver.IsCreated) return;
+            DropPeersClosedWithoutAnEvent();
+            if (!_driver.IsCreated) return;
+            if (IsHost) AcceptConnections();
 
             double now = _clock.Seconds;
             for (int i = _peers.Count - 1; i >= 0; i--)
@@ -330,6 +332,21 @@ namespace Yu5h1Lib.Transport
             _relistenAt = _clock.Seconds + RelistenSeconds;
             Live.Add(this);
             return false;
+        }
+
+        /// <summary>
+        /// Unity Transport can close a connection without raising a disconnect event when a player arrives in the
+        /// same update as another leaves: the host would hold the leaver's seat for good, and the newcomer would wait
+        /// forever. Runs after the events and before new connections are seated. Why the connection closed is unknown
+        /// by then, so it is reported as timed out.
+        /// </summary>
+        private void DropPeersClosedWithoutAnEvent()
+        {
+            while (_driver.IsCreated &&
+                   _peers.Find(p => _driver.GetConnectionState(p.Connection) == NetworkConnection.State.Disconnected) is Peer gone)
+            {
+                HandleDisconnect(gone, DisconnectReason.Timeout);
+            }
         }
 
         private void AcceptConnections()
