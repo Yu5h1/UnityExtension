@@ -1,0 +1,264 @@
+using System.Collections;
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Yu5h1Lib.Tests
+{
+    /// <summary>
+    ///   Rigidbody contacts through <see cref="RigidbodyContactReporter"/> and <see cref="ContactPresenter"/>,
+    ///   stepped by the real physics loop. Sound output is muted; playback state is still observable.
+    /// </summary>
+    public class SurfaceContactTests
+    {
+        private const float BoxMass = 1.5f;
+        private static readonly Vector3 BoxSize = new Vector3(0.3f, 0.1f, 0.2f);
+
+        private readonly List<Object> _created = new List<Object>();
+        private readonly List<ContactPresenter.Presentation> _presented = new List<ContactPresenter.Presentation>();
+        private ContactPresenter _presenter;
+        private SurfaceProfile _soft;
+        private SurfaceProfile _hard;
+        private float _volume;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _volume = AudioListener.volume;
+            AudioListener.volume = 0f;
+            _soft = Profile("soft", 0.6f, false);
+            _hard = Profile("hard", 1f, true);
+            foreach (ContactPresenter leftover in ObjectUtility.FindObjects<ContactPresenter>())
+            {
+                Object.DestroyImmediate(leftover.gameObject);
+            }
+            ContactPresenter.RemoveInstanceCache();
+            _presenter = Create<GameObject>(new GameObject("Presenter")).AddComponent<ContactPresenter>();
+            _presented.Clear();
+            _presenter.Presented += _presented.Add;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (Object item in _created)
+            {
+                if (item != null) Object.DestroyImmediate(item);
+            }
+            _created.Clear();
+            ContactPresenter.RemoveInstanceCache();
+            AudioListener.volume = _volume;
+        }
+
+        [UnityTest]
+        public IEnumerator FlatDrop_ReportsTheFallSpeed_Once()
+        {
+            Floor(_hard);
+            foreach (float height in new[] { 0.5f, 1f, 2f })
+            {
+                _presented.Clear();
+                GameObject box = Box(height, _soft);
+                yield return WaitForPhysics(1.5f);
+
+                Assert.AreEqual(1, _presented.Count, $"One flat drop from {height} m must sound once.");
+                float expected = Mathf.Sqrt(2f * -Physics.gravity.y * height);
+                Assert.That(_presented[0].Contact.Speed, Is.EqualTo(expected).Within(expected * 0.1f));
+                Assert.AreEqual(BoxMass, _presented[0].Contact.EffectiveMass, 0.001f);
+                Object.DestroyImmediate(box);
+                yield return WaitForPhysics(0.2f);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RestingBox_StaysSilent_ForTenSeconds()
+        {
+            Floor(_hard);
+            Box(0f, _soft);
+            yield return WaitForPhysics(10f);
+
+            Assert.AreEqual(0, _presented.Count);
+        }
+
+        [UnityTest]
+        public IEnumerator HigherDrop_IsLouder_AndBothSidesAnswerWithTheirOwnClips()
+        {
+            Floor(_hard);
+            GameObject low = Box(0.3f, _soft);
+            yield return WaitForPhysics(1f);
+            Object.DestroyImmediate(low);
+            Box(1.5f, _soft);
+            yield return WaitForPhysics(1.5f);
+
+            Assert.AreEqual(2, _presented.Count);
+            Assert.Greater(_presented[1].FirstVolume, _presented[0].FirstVolume * 1.5f);
+            StringAssert.StartsWith("soft", _presented[1].FirstClip.name);
+            StringAssert.StartsWith("hard", _presented[1].SecondClip.name);
+            Assert.IsFalse(_presented[0].Heavy);
+            Assert.IsTrue(_presented[1].Heavy);
+        }
+
+        [UnityTest]
+        public IEnumerator Sparks_NeedTwoHardSides()
+        {
+            _presenter.Sparks = Create<GameObject>(new GameObject("Sparks")).AddComponent<ParticleSystem>();
+            _soft.Sparks = true;
+            Floor(_soft);
+            GameObject onSoft = Box(1f, _hard);
+            yield return WaitForPhysics(1.2f);
+            Assert.AreEqual(0, _presented[0].Sparks);
+
+            Object.DestroyImmediate(onSoft);
+            foreach (Object item in _created)
+            {
+                if (item is GameObject floor && floor != null && floor.name == "Floor") Object.DestroyImmediate(floor);
+            }
+            Floor(_hard);
+            Box(1f, _hard);
+            yield return WaitForPhysics(1.2f);
+            Assert.Greater(_presented[1].Sparks, 0);
+        }
+
+        [UnityTest]
+        public IEnumerator TwoFallingBodies_ReportTheirPairOnce()
+        {
+            Floor(_hard);
+            Box(0f, _soft);
+            yield return WaitForPhysics(0.5f);
+            _presented.Clear();
+            Box(1f, _hard);
+            yield return WaitForPhysics(1f);
+
+            int between = 0;
+            foreach (ContactPresenter.Presentation presentation in _presented)
+            {
+                if (presentation.Contact.Second is Rigidbody && between++ == 0)
+                {
+                    Assert.AreEqual(BoxMass * 0.5f, presentation.Contact.EffectiveMass, 0.001f);
+                }
+            }
+            Assert.AreEqual(1, between, "Both reporters see one collision; it must sound once.");
+        }
+
+        [UnityTest]
+        public IEnumerator IgnoredPair_StaysSilent()
+        {
+            GameObject floor = Floor(_hard);
+            GameObject box = Box(1f, _soft);
+            box.AddComponent<IgnoreOnContact>().Target = floor.GetComponent<Collider>();
+            yield return WaitForPhysics(1.5f);
+
+            Assert.AreEqual(0, _presented.Count);
+        }
+
+        [UnityTest]
+        public IEnumerator ManyContactsAtOnce_StayWithinTheVoiceLimit()
+        {
+            _presenter.MaxVoices = 6;
+            Floor(_hard);
+            for (int i = 0; i < 12; i++)
+            {
+                Box(1f, _soft).transform.position += Vector3.right * (i - 6) * 0.5f;
+            }
+            Physics.SyncTransforms();
+            yield return WaitForPhysics(1.2f);
+
+            Assert.AreEqual(12, _presented.Count);
+            Assert.AreEqual(6, _presenter.Voices.Count);
+        }
+
+        [UnityTest]
+        public IEnumerator SlowContact_AndRepeatOfOnePair_AreSilent()
+        {
+            yield return null;
+            var first = Create<GameObject>(new GameObject("First"));
+            var second = Create<GameObject>(new GameObject("Second"));
+            var contact = new SurfaceContact
+            {
+                First = first, Second = second, FirstSurface = _soft, SecondSurface = _hard,
+                FirstMass = BoxMass, Normal = Vector3.up, Speed = 0.3f
+            };
+            _presenter.Report(contact);
+            yield return null;
+            Assert.AreEqual(0, _presented.Count, "A contact slower than the threshold must be silent.");
+
+            contact.Speed = 2f;
+            _presenter.Report(contact);
+            yield return null;
+            _presenter.Report(contact);
+            yield return null;
+            Assert.AreEqual(1, _presented.Count, "The same pair must not sound twice within the interval.");
+
+            contact.Speed = 5f;
+            _presenter.Report(contact);
+            yield return null;
+            Assert.AreEqual(2, _presented.Count, "A much stronger repeat must still sound.");
+        }
+
+        /// <summary>Stands in for a rule that tells the physics to ignore a pair as soon as it touches.</summary>
+        private class IgnoreOnContact : MonoBehaviour
+        {
+            public Collider Target;
+
+            private void OnCollisionEnter(Collision collision)
+            {
+                Physics.IgnoreCollision(GetComponent<Collider>(), Target);
+            }
+        }
+
+        private static IEnumerator WaitForPhysics(float seconds)
+        {
+            float end = Time.fixedTime + seconds;
+            while (Time.fixedTime < end) yield return new WaitForFixedUpdate();
+            yield return null;
+        }
+
+        private T Create<T>(T item) where T : Object
+        {
+            _created.Add(item);
+            return item;
+        }
+
+        private SurfaceProfile Profile(string name, float hardness, bool sparks)
+        {
+            SurfaceProfile profile = Create(ScriptableObject.CreateInstance<SurfaceProfile>());
+            profile.Hardness = hardness;
+            profile.Sparks = sparks;
+            profile.ReferenceMass = BoxMass;
+            profile.LightClips = new[] { Clip(name + "-light") };
+            profile.HeavyClips = new[] { Clip(name + "-heavy") };
+            return profile;
+        }
+
+        private AudioClip Clip(string name)
+        {
+            AudioClip clip = Create(AudioClip.Create(name, 22050, 1, 44100, false));
+            clip.SetData(new float[22050], 0);
+            return clip;
+        }
+
+        private GameObject Floor(SurfaceProfile surface)
+        {
+            GameObject floor = Create(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            floor.name = "Floor";
+            floor.transform.position = new Vector3(0f, -0.5f, 0f);
+            floor.transform.localScale = new Vector3(20f, 1f, 20f);
+            floor.AddComponent<Surface>().Profile = surface;
+            Physics.SyncTransforms();
+            return floor;
+        }
+
+        /// <summary>A box whose lowest face starts <paramref name="height"/> above the floor.</summary>
+        private GameObject Box(float height, SurfaceProfile surface)
+        {
+            GameObject box = Create(new GameObject("Box"));
+            box.transform.position = new Vector3(0f, height + BoxSize.y * 0.5f, 0f);
+            box.AddComponent<BoxCollider>().size = BoxSize;
+            box.AddComponent<Surface>().Profile = surface;
+            box.AddComponent<RigidbodyContactReporter>();
+            Rigidbody body = box.AddComponent<Rigidbody>();
+            body.mass = BoxMass;
+            return box;
+        }
+    }
+}

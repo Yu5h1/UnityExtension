@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Yu5h1Lib
+{
+    /// <summary>
+    ///   Turns reported contacts into sound and particles. It drops slow contacts, keeps the strongest report of
+    ///   each pair, spaces repeats of a pair and caps how many sounds play at once. Nothing it does feeds back into
+    ///   physics or rules.
+    /// </summary>
+    [DefaultExecutionOrder(100)]
+    public class ContactPresenter : SingletonBehaviour<ContactPresenter>
+    {
+        /// <summary>What one presented contact produced.</summary>
+        public struct Presentation
+        {
+            public SurfaceContact Contact;
+            public bool Heavy;
+            public AudioClip FirstClip;
+            public AudioClip SecondClip;
+            public float FirstVolume;
+            public float SecondVolume;
+            public int Sparks;
+            public int Debris;
+        }
+
+        private struct Played
+        {
+            public SurfaceContact Contact;
+            public float Time;
+        }
+
+        [SerializeField, Inline, Tooltip("Used for a side without a Surface marker.")]
+        private SurfaceProfile _defaultSurface;
+        [SerializeField, Tooltip("Burst emitted when two hard surfaces strike.")]
+        private ParticleSystem _sparks;
+
+        [Header("Gating")]
+        [SerializeField, Min(0f)] private float _minSpeed = 0.5f;
+        [SerializeField, Min(0f)] private float _pairInterval = 0.08f;
+        [SerializeField, Min(1f), Tooltip("A repeat within the interval plays anyway when it carries this many times the energy.")]
+        private float _overrideEnergyRatio = 4f;
+        [SerializeField, Min(1)] private int _maxVoices = 24;
+
+        [Header("Loudness and pitch")]
+        [SerializeField, Min(0.001f), Tooltip("Energy in joules that plays at full volume.")]
+        private float _referenceEnergy = 60f;
+        [SerializeField] private float _minVolumeDb = -30f;
+        [SerializeField] private float _maxVolumeDb;
+        [SerializeField] private Vector2 _pitchRange = new Vector2(0.8f, 1.25f);
+        [SerializeField, Min(0.01f), Tooltip("Distance up to which a voice keeps its full volume.")]
+        private float _fullVolumeDistance = 3f;
+        [SerializeField, Min(0f), Tooltip("Energy times the softer hardness from which the heavy clips are used.")]
+        private float _heavyEnergy = 6f;
+
+        [Header("Particles")]
+        [SerializeField, Range(0f, 1f)] private float _sparkHardness = 0.8f;
+        [SerializeField, Min(0f)] private float _sparkEnergy = 5f;
+        [SerializeField, Min(0f)] private float _sparksPerJoule = 1f;
+        [SerializeField, Min(0)] private int _maxSparks = 24;
+        [SerializeField, Min(0f)] private float _debrisEnergy = 2f;
+        [SerializeField, Min(0f)] private float _debrisPerJoule = 0.6f;
+        [SerializeField, Min(0)] private int _maxDebris = 16;
+
+        private readonly List<SurfaceContact> _pending = new List<SurfaceContact>();
+        private readonly List<Played> _recent = new List<Played>();
+        private readonly List<AudioSource> _voices = new List<AudioSource>();
+        private readonly Dictionary<ParticleSystem, ParticleSystem> _emitters = new Dictionary<ParticleSystem, ParticleSystem>();
+        private readonly Dictionary<AudioClip[], int> _lastClips = new Dictionary<AudioClip[], int>();
+
+        public event Action<Presentation> Presented;
+
+        public SurfaceProfile DefaultSurface { get => _defaultSurface; set => _defaultSurface = value; }
+        public ParticleSystem Sparks { get => _sparks; set => _sparks = value; }
+        public int MaxVoices { get => _maxVoices; set => _maxVoices = value; }
+        public IReadOnlyList<AudioSource> Voices => _voices;
+
+        protected override void OnInstantiated()
+        {
+        }
+
+        protected override void OnInitializing()
+        {
+        }
+
+        /// <summary>Queues a contact; reports of one pair made before the next presentation merge into the strongest.</summary>
+        public void Report(in SurfaceContact contact)
+        {
+            if (!isActiveAndEnabled || contact.Speed < _minSpeed) return;
+
+            for (int i = 0; i < _pending.Count; i++)
+            {
+                if (!_pending[i].IsSamePair(contact)) continue;
+                if (contact.Energy > _pending[i].Energy) _pending[i] = contact;
+                return;
+            }
+            _pending.Add(contact);
+        }
+
+        private void LateUpdate()
+        {
+            float now = Time.time;
+            _recent.RemoveAll(played => now - played.Time >= _pairInterval);
+            for (int i = 0; i < _pending.Count; i++)
+            {
+                SurfaceContact contact = _pending[i];
+                if (IsRepeat(contact)) continue;
+                _recent.Add(new Played { Contact = contact, Time = now });
+                Present(contact);
+            }
+            _pending.Clear();
+        }
+
+        private bool IsRepeat(in SurfaceContact contact)
+        {
+            for (int i = 0; i < _recent.Count; i++)
+            {
+                if (_recent[i].Contact.IsSamePair(contact) &&
+                    contact.Energy < _recent[i].Contact.Energy * _overrideEnergyRatio)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void Present(in SurfaceContact contact)
+        {
+            SurfaceProfile first = contact.FirstSurface != null ? contact.FirstSurface : _defaultSurface;
+            SurfaceProfile second = contact.SecondSurface != null ? contact.SecondSurface : _defaultSurface;
+            if (first == null && second == null) return;
+
+            float energy = contact.Energy;
+            float softer = Mathf.Min(Hardness(first, second), Hardness(second, first));
+            var presentation = new Presentation { Contact = contact, Heavy = energy * softer >= _heavyEnergy };
+
+            presentation.FirstClip = Voice(first, contact.FirstMass, contact, presentation.Heavy, null, out presentation.FirstVolume);
+            presentation.SecondClip = Voice(second, contact.SecondMass, contact, presentation.Heavy, presentation.FirstClip, out presentation.SecondVolume);
+
+            if (_sparks != null && softer >= _sparkHardness && energy >= _sparkEnergy &&
+                (first != null && first.Sparks || second != null && second.Sparks))
+            {
+                presentation.Sparks = Emit(_sparks, contact, energy * _sparksPerJoule, _maxSparks);
+            }
+            if (energy >= _debrisEnergy)
+            {
+                if (first != null && first.Debris != null)
+                {
+                    presentation.Debris += Emit(first.Debris, contact, energy * _debrisPerJoule, _maxDebris);
+                }
+                if (second != null && second.Debris != null && (first == null || second.Debris != first.Debris))
+                {
+                    presentation.Debris += Emit(second.Debris, contact, energy * _debrisPerJoule, _maxDebris);
+                }
+            }
+            Presented?.Invoke(presentation);
+        }
+
+        private static float Hardness(SurfaceProfile side, SurfaceProfile other)
+        {
+            return side != null ? side.Hardness : other.Hardness;
+        }
+
+        private AudioClip Voice(
+            SurfaceProfile profile,
+            float mass,
+            in SurfaceContact contact,
+            bool heavy,
+            AudioClip taken,
+            out float volume)
+        {
+            volume = 0f;
+            if (profile == null) return null;
+            AudioClip clip = Pick(heavy ? profile.HeavyClips : profile.LightClips, taken);
+            if (clip == null) return null;
+
+            float decibels = profile.VolumeDb + 10f * Mathf.Log10(Mathf.Max(contact.Energy, 0.0001f) / _referenceEnergy);
+            volume = Mathf.Pow(10f, Mathf.Clamp(decibels, _minVolumeDb, _maxVolumeDb) / 20f);
+            AudioSource voice = TakeVoice(volume);
+            if (voice == null)
+            {
+                volume = 0f;
+                return null;
+            }
+
+            voice.transform.position = contact.Point;
+            voice.clip = clip;
+            voice.volume = volume;
+            voice.pitch = mass > 0f
+                ? Mathf.Clamp(Mathf.Pow(mass / profile.ReferenceMass, -1f / 3f), _pitchRange.x, _pitchRange.y)
+                : 1f;
+            voice.Play();
+            return clip;
+        }
+
+        /// <summary>Varies the clip from one contact to the next, and between two sides that share a profile.</summary>
+        private AudioClip Pick(AudioClip[] clips, AudioClip taken)
+        {
+            if (clips == null || clips.Length == 0) return null;
+            int index = UnityEngine.Random.Range(0, clips.Length);
+            _lastClips.TryGetValue(clips, out int last);
+            for (int step = 0; step < clips.Length - 1 && (index == last - 1 || clips[index] == taken); step++)
+            {
+                index = (index + 1) % clips.Length;
+            }
+            _lastClips[clips] = index + 1;
+            return clips[index];
+        }
+
+        private AudioSource TakeVoice(float volume)
+        {
+            AudioSource quietest = null;
+            for (int i = 0; i < _voices.Count; i++)
+            {
+                if (!_voices[i].isPlaying) return _voices[i];
+                if (quietest == null || _voices[i].volume < quietest.volume) quietest = _voices[i];
+            }
+
+            if (_voices.Count < _maxVoices)
+            {
+                var holder = new GameObject("Contact Voice");
+                holder.transform.SetParent(transform, false);
+                var voice = holder.AddComponent<AudioSource>();
+                voice.playOnAwake = false;
+                voice.spatialBlend = 1f;
+                voice.dopplerLevel = 0f;
+                voice.rolloffMode = AudioRolloffMode.Logarithmic;
+                voice.minDistance = _fullVolumeDistance;
+                _voices.Add(voice);
+                return voice;
+            }
+
+            if (quietest == null || quietest.volume >= volume) return null;
+            quietest.Stop();
+            return quietest;
+        }
+
+        private int Emit(ParticleSystem source, in SurfaceContact contact, float amount, int max)
+        {
+            int count = Mathf.Min(max, Mathf.CeilToInt(amount));
+            if (count <= 0) return 0;
+            if (!_emitters.TryGetValue(source, out ParticleSystem emitter) || emitter == null)
+            {
+                emitter = Instantiate(source, transform);
+                _emitters[source] = emitter;
+            }
+            Vector3 normal = contact.Normal.sqrMagnitude > 0f ? contact.Normal : Vector3.up;
+            emitter.transform.SetPositionAndRotation(contact.Point, Quaternion.LookRotation(normal));
+            emitter.Emit(count);
+            return count;
+        }
+    }
+}
