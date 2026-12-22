@@ -7,7 +7,8 @@ using System.Collections.Generic;
 namespace Yu5h1Lib.Transport
 {
     /// <summary>
-    /// Degradation applied to each message. Latency is one way; the reliable channel only receives the latency.
+    /// Degradation applied to each message. Latency is one way; the reliable channel only receives the latency and
+    /// stays in send order even when the latency is lowered while messages are in flight.
     /// </summary>
     public struct NetworkConditions
     {
@@ -86,6 +87,13 @@ namespace Yu5h1Lib.Transport
                 }
             }
 
+            uint due = _clock.Tick + (uint)Math.Max(0, delay);
+            if (channel == TransportChannel.ReliableControl)
+            {
+                if (target.ReliableDue.TryGetValue(fromPeer, out uint earliest) && due < earliest) due = earliest;
+                target.ReliableDue[fromPeer] = due;
+            }
+
             for (int i = 0; i < copies; i++)
             {
                 _queue.Add(new Packet
@@ -94,7 +102,7 @@ namespace Yu5h1Lib.Transport
                     FromPeer = fromPeer,
                     Channel = channel,
                     Payload = (byte[])payload.Clone(),
-                    DueTick = _clock.Tick + (uint)Math.Max(0, delay),
+                    DueTick = due,
                     Order = _order++
                 });
             }
@@ -112,6 +120,7 @@ namespace Yu5h1Lib.Transport
             }
 
             public uint? SeveredAt;
+            public readonly Dictionary<int, uint> ReliableDue = new Dictionary<int, uint>();
             public bool IsHost { get; private set; }
             public bool IsConnected { get; private set; }
 
