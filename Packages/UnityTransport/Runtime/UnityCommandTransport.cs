@@ -78,6 +78,7 @@ namespace Yu5h1Lib.Transport
         private const double RejectLingerSeconds = 1.0;
         private const double SyncPingSeconds = 0.02;
         private const double PingSeconds = 0.25;
+        private const double RelistenSeconds = 1.0;
 
         private static readonly List<UnityCommandTransport> Live = new List<UnityCommandTransport>();
 
@@ -91,6 +92,8 @@ namespace Yu5h1Lib.Transport
         private double _nextPingAt;
         private NetworkEndpoint _listenEndpoint;
         private bool _socketWorn;
+        private bool _awaitingPort;
+        private double _relistenAt;
 
         public UnityCommandTransport(UnityCommandTransportOptions options, SynchronizedNetworkClock clock)
         {
@@ -98,10 +101,14 @@ namespace Yu5h1Lib.Transport
             _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         }
 
-        /// <summary>Endpoints currently holding a socket in this process.</summary>
+        /// <summary>Endpoints in this process holding a socket, or waiting to get a host's port back.</summary>
         public static int LiveCount => Live.Count;
 
         public bool IsHost { get; private set; }
+        /// <summary>
+        /// A host is connected while it listens. It is not while something else holds its port after a socket renewal;
+        /// <see cref="Poll"/> then keeps trying to listen again.
+        /// </summary>
         public bool IsConnected => _driver.IsCreated && (IsHost || (_peers.Count > 0 && _peers[0].Announced));
         /// <summary>Port this endpoint is bound to; a host started on port zero reads the assigned one here.</summary>
         public ushort LocalPort => _driver.IsCreated ? _driver.GetLocalEndpoint().Port : (ushort)0;
@@ -196,7 +203,11 @@ namespace Yu5h1Lib.Transport
 
         public void Poll()
         {
-            if (!_driver.IsCreated) return;
+            if (!_driver.IsCreated)
+            {
+                if (_awaitingPort && _clock.Seconds >= _relistenAt) Relisten();
+                return;
+            }
             _driver.ScheduleUpdate().Complete();
             if (IsHost) AcceptConnections();
 
@@ -248,6 +259,11 @@ namespace Yu5h1Lib.Transport
         /// </summary>
         public void Shutdown()
         {
+            if (_awaitingPort)
+            {
+                _awaitingPort = false;
+                Live.Remove(this);
+            }
             if (!_driver.IsCreated) return;
             foreach (var peer in _peers)
             {
@@ -275,7 +291,8 @@ namespace Yu5h1Lib.Transport
             _driver = NetworkDriver.Create(settings);
             _reliable = _driver.CreatePipeline(typeof(ReliableSequencedPipelineStage));
             _unreliable = _driver.CreatePipeline(typeof(FragmentationPipelineStage));
-            Live.Add(this);
+            _awaitingPort = false;
+            if (!Live.Contains(this)) Live.Add(this);
         }
 
         private void Close()
@@ -300,10 +317,19 @@ namespace Yu5h1Lib.Transport
         {
             _driver.ScheduleUpdate().Complete();
             Close();
+            if (!Relisten())
+                Debug.LogError($"Cannot listen on port {_listenEndpoint.Port} again; nobody can join until it is free.");
+        }
+
+        private bool Relisten()
+        {
             Open();
-            if (Listen(_listenEndpoint)) return;
+            if (Listen(_listenEndpoint)) return true;
             Close();
-            Debug.LogError($"Cannot listen on port {_listenEndpoint.Port} again; nobody can join until the host restarts.");
+            _awaitingPort = true;
+            _relistenAt = _clock.Seconds + RelistenSeconds;
+            Live.Add(this);
+            return false;
         }
 
         private void AcceptConnections()

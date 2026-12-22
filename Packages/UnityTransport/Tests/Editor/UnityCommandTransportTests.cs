@@ -5,6 +5,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
@@ -307,6 +309,29 @@ namespace Yu5h1Lib.Transport.Tests
             var last = Join(host);
             Assert.IsTrue(Until(() => last.Connected.Count == 1 && host.Connected.Count == 4), "The next player joins.");
             Assert.AreEqual(port, host.Transport.LocalPort);
+        }
+
+        [Test]
+        public void ShuttingDownAHostThatWaitsForItsPortStopsTheWaiting()
+        {
+            var host = Host();
+            ushort port = host.Transport.LocalPort;
+            LogAssert.ignoreFailingMessages = true;
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+            typeof(UnityCommandTransport).GetMethod("Close", hidden).Invoke(host.Transport, null);
+            using (var other = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+            {
+                other.ExclusiveAddressUse = true;
+                other.Bind(new IPEndPoint(IPAddress.Loopback, port));
+                Assert.IsFalse((bool)typeof(UnityCommandTransport).GetMethod("Relisten", hidden).Invoke(host.Transport, null));
+                Assert.IsFalse(host.Transport.IsConnected);
+                Assert.AreEqual(1, UnityCommandTransport.LiveCount);
+                host.Transport.Shutdown();
+            }
+
+            Run(1.5);
+            Assert.IsFalse(host.Transport.IsConnected);
+            Assert.AreEqual(0, UnityCommandTransport.LiveCount);
         }
 
         [Test]
