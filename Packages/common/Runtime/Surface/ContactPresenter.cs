@@ -101,6 +101,36 @@ namespace Yu5h1Lib
             _pending.Add(contact);
         }
 
+        /// <summary>
+        /// Presents at once a contact that was already gated where it was measured, such as one heard on another
+        /// machine: no speed limit, no merging and no pair interval.
+        /// </summary>
+        public void PresentNow(in SurfaceContact contact)
+        {
+            if (isActiveAndEnabled && TryDescribe(contact, out var first, out var second, out float softer, out bool heavy))
+            {
+                Present(contact, first, second, softer, heavy);
+            }
+        }
+
+        private bool TryDescribe(
+            in SurfaceContact contact,
+            out SurfaceProfile first,
+            out SurfaceProfile second,
+            out float softer,
+            out bool heavy)
+        {
+            first = contact.FirstSurface != null ? contact.FirstSurface : _defaultSurface;
+            second = contact.SecondSurface != null ? contact.SecondSurface : _defaultSurface;
+            softer = 0f;
+            heavy = false;
+            if (first == null && second == null) return false;
+
+            softer = Mathf.Min(Hardness(first, second), Hardness(second, first));
+            heavy = contact.Energy * softer >= _heavyEnergy;
+            return true;
+        }
+
         private void LateUpdate()
         {
             float now = Time.time;
@@ -108,13 +138,8 @@ namespace Yu5h1Lib
             for (int i = 0; i < _pending.Count; i++)
             {
                 SurfaceContact contact = _pending[i];
-                SurfaceProfile first = contact.FirstSurface != null ? contact.FirstSurface : _defaultSurface;
-                SurfaceProfile second = contact.SecondSurface != null ? contact.SecondSurface : _defaultSurface;
-                if (first == null && second == null) continue;
-
-                float softer = Mathf.Min(Hardness(first, second), Hardness(second, first));
-                bool heavy = contact.Energy * softer >= _heavyEnergy;
-                if (IsRepeat(contact, heavy)) continue;
+                if (!TryDescribe(contact, out var first, out var second, out float softer, out bool heavy) ||
+                    IsRepeat(contact, heavy)) continue;
                 _recent.Add(new Played { Contact = contact, Heavy = heavy, Time = now });
                 Present(contact, first, second, softer, heavy);
             }
