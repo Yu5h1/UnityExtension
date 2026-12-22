@@ -28,8 +28,9 @@ namespace Yu5h1Lib.Transport.Tests
                 new List<(int, TransportChannel, byte[])>();
             public bool Polling = true;
 
-            public End(UnityCommandTransportOptions options)
+            public End(UnityCommandTransportOptions options, Func<double> seconds = null)
             {
+                if (seconds != null) Clock = new SynchronizedNetworkClock(Dt, seconds);
                 Transport = new UnityCommandTransport(options, Clock);
                 Transport.PeerConnected += Connected.Add;
                 Transport.PeerDisconnected += (peer, reason) => Disconnected.Add((peer, reason));
@@ -180,6 +181,61 @@ namespace Yu5h1Lib.Transport.Tests
             Assert.IsTrue(Until(() => host.Messages.Count == 300, 20), $"{host.Messages.Count} of 300 arrived.");
             CollectionAssert.AreEqual(Enumerable.Range(0, 300), host.Messages.Select(m => BitConverter.ToInt32(m.payload, 0)));
             Assert.IsTrue(host.Messages.All(m => m.payload.Length == (BitConverter.ToInt32(m.payload, 0) % 7 == 0 ? 5000 : 40)));
+        }
+
+        [Test]
+        public void APeerThatNeverFinishesTheHandshakeLosesItsSeat()
+        {
+            var options = Options();
+            options.HandshakeTimeoutMilliseconds = 500;
+            var host = Host(options);
+
+            // A clock frozen at zero takes one sample and never synchronizes, so Ready is never sent.
+            var squatter = new End(Options(), () => 0.0);
+            squatter.Transport.Connect("127.0.0.1", host.Transport.LocalPort);
+            _ends.Add(squatter);
+            Run(1.5);
+            Assert.IsEmpty(host.Connected);
+
+            var client = Join(host);
+            Assert.IsTrue(Until(() => client.Connected.Count == 1 && host.Connected.Count == 1),
+                $"The seat is free: {string.Join(",", client.Disconnected)}");
+            Assert.IsEmpty(host.Disconnected, "A peer that was never announced leaves without an event.");
+        }
+
+        [Test]
+        public void APeerThatStopsAcknowledgingIsDroppedInsteadOfQueuedForever()
+        {
+            var options = Options(disconnectTimeout: 30000);
+            options.MaxReliableBacklogBytes = 256 * 1024;
+            var (host, client) = Pair(options, Options(disconnectTimeout: 30000));
+
+            client.Polling = false;
+            for (int i = 0; i < 100; i++)
+            {
+                host.Transport.Send(1, TransportChannel.ReliableControl, Pattern(16 * 1024, i));
+            }
+            Assert.IsEmpty(host.Disconnected, "Events are raised from Poll only.");
+
+            Assert.IsTrue(Until(() => host.Disconnected.Count == 1), "The peer is dropped.");
+            Assert.AreEqual((1, TransportDisconnectReason.ConnectionTimedOut), host.Disconnected[0]);
+        }
+
+        [Test]
+        public void AClientKeepsCountingAfterItsHostStoodStill()
+        {
+            var (host, client) = Pair();
+            Run(1.0);
+
+            host.Polling = false;
+            Run(2.0);
+            host.Polling = true;
+            Run(0.1);
+            uint resumedAt = client.Clock.Tick;
+            Run(1.0);
+
+            Assert.Greater(client.Clock.Tick - resumedAt, 45u, "The client does not wait out the stall.");
+            Assert.AreEqual((double)host.Clock.Tick, client.Clock.Tick, 6.0);
         }
 
         [Test]

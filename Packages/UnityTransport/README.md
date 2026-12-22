@@ -33,6 +33,9 @@ void FixedUpdate()
 - `Shutdown()` 讓對方收到主動離開；本端不觸發事件。網域重載、離開 Play Mode 與結束程式時會自動關閉。
 - `PeerDisconnected` 的原因：主機主動離開 `HostLeftGracefully`、客戶端主動離開（主機端收到）`LocalShutdown`、沒有回應 `ConnectionTimedOut`、版本不符 `VersionMismatch`、人數已滿 `HostFull`。
 - `Advance()` 要照真實時間的固定頻率呼叫。`Time.timeScale` 改變會讓主機的 Tick 速度改變，客戶端只能靠後續往返追上。
+- 主機兩次 `Advance()` 相隔超過 `StallThresholdSeconds` 時視為停頓：主機時鐘直接前進到現在（扣掉 `CatchUpSeconds`，也就是之後會自己補跑的時間，Unity 設為 `Time.maximumDeltaTime`）並觸發 `HostStalled`。客戶端時鐘因此不必停下來等。停頓超過 `DisconnectTimeoutMilliseconds` 仍可能斷線。
+- 主機上遲遲沒完成握手的連線，超過 `HandshakeTimeoutMilliseconds` 就以 `Reject` 收回座位，不觸發事件。
+- 某個對象待送的可靠資料超過 `MaxReliableBacklogBytes`（通常是它不再確認），下一次 `Poll` 將它斷線，原因為 `ConnectionTimedOut`。
 
 ## 預設值（暫定，待實機調整）
 
@@ -43,3 +46,6 @@ void FixedUpdate()
 | `ConnectAttemptMilliseconds` × `ConnectAttempts` | 1000 × 5 |
 | `HeartbeatMilliseconds`／`DisconnectTimeoutMilliseconds` | 500／5000 |
 | `MaxMessageSize` | 65536 |
+| `HandshakeTimeoutMilliseconds` | 5000 |
+| `MaxReliableBacklogBytes` | 262144 |
+| 時鐘的 `StallThresholdSeconds`／`CatchUpSeconds` | 0.5／0 |

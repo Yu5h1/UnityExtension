@@ -54,6 +54,19 @@ namespace Yu5h1Lib.Transport
             _advancedAt = _seconds();
         }
 
+        /// <summary>
+        /// Gap between two advances of a host clock beyond which the host is taken to have stood still and jumps
+        /// forward over the lost time.
+        /// </summary>
+        public double StallThresholdSeconds { get; set; } = 0.5;
+        /// <summary>
+        /// Time the owner itself makes up with a burst of advances after a stall, such as the engine's maximum
+        /// delta time; the jump leaves it out.
+        /// </summary>
+        public double CatchUpSeconds { get; set; }
+        /// <summary>Raised on a host that jumped forward, with the number of ticks it skipped.</summary>
+        public event Action<uint> HostStalled;
+
         public uint Tick { get; private set; }
         public float TickDeltaTime { get; }
         /// <summary>Local time used to stamp pings.</summary>
@@ -90,9 +103,12 @@ namespace Yu5h1Lib.Transport
         /// <summary>Call once per fixed step.</summary>
         public void Advance()
         {
-            _advancedAt = _seconds();
+            double now = _seconds();
+            double gap = now - _advancedAt;
+            _advancedAt = now;
             if (!FollowsHost)
             {
+                if (Tick > 0 && gap > StallThresholdSeconds) SkipLostTime(gap);
                 Tick++;
                 return;
             }
@@ -129,12 +145,24 @@ namespace Yu5h1Lib.Transport
         }
 
         /// <summary>
+        /// Moves the host over the time it stood still, so that clients, which kept counting, need not wait for it.
+        /// </summary>
+        private void SkipLostTime(double gap)
+        {
+            double missed = Math.Floor((gap - CatchUpSeconds) / TickDeltaTime) - 1;
+            if (missed < 1) return;
+            Tick += (uint)missed;
+            HostStalled?.Invoke((uint)missed);
+        }
+
+        /// <summary>
         /// Feeds one round trip: when the ping left and when its answer arrived in local <see cref="Seconds"/>, and
         /// the host's <see cref="PreciseTick"/> in between.
         /// </summary>
         public void AddSample(double sentAt, double hostTick, double receivedAt)
         {
-            if (!FollowsHost || receivedAt < sentAt) return;
+            if (!FollowsHost || !(receivedAt >= sentAt) || double.IsInfinity(sentAt) || !(hostTick >= 0) ||
+                double.IsInfinity(hostTick)) return;
 
             double roundTrip = receivedAt - sentAt;
             double offset = hostTick + (roundTrip * 0.5 - receivedAt) / TickDeltaTime;

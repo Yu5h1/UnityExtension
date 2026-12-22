@@ -32,6 +32,12 @@ namespace Yu5h1Lib.Transport
         public int DisconnectTimeoutMilliseconds { get; set; } = 5000;
         /// <summary>Largest payload <see cref="ICommandTransport.Send"/> accepts.</summary>
         public int MaxMessageSize { get; set; } = 64 * 1024;
+        /// <summary>Longest a connection may hold a seat on a host before finishing the handshake.</summary>
+        public int HandshakeTimeoutMilliseconds { get; set; } = 5000;
+        /// <summary>
+        /// Most reliable data that may wait for one peer's acknowledgements; a peer exceeding it is disconnected.
+        /// </summary>
+        public int MaxReliableBacklogBytes { get; set; } = 256 * 1024;
     }
 
     /// <summary>
@@ -57,6 +63,9 @@ namespace Yu5h1Lib.Transport
             public bool Announced;
             public bool Rejected;
             public double RejectedAt;
+            public double AcceptedAt;
+            public int BacklogBytes;
+            public bool Overflowed;
             public int ChunkSize;
             public bool Oversized;
             public readonly Queue<byte[]> Backlog = new Queue<byte[]>();
@@ -154,12 +163,14 @@ namespace Yu5h1Lib.Transport
             if (!_driver.IsCreated) return;
 
             var peer = _peers.Find(p => p.Id == peerId && p.Announced);
-            if (peer == null) return;
+            if (peer == null || peer.Overflowed) return;
 
             if (channel == TransportChannel.ReliableControl)
             {
                 EnqueueChunks(peer, payload);
                 Drain(peer);
+                // The disconnection is left to Poll, which is where events are raised.
+                peer.Overflowed = peer.BacklogBytes > _options.MaxReliableBacklogBytes;
             }
             else
             {
@@ -205,6 +216,19 @@ namespace Yu5h1Lib.Transport
                 {
                     _driver.Disconnect(peer.Connection);
                     _peers.RemoveAt(i);
+                    continue;
+                }
+                if (peer.Overflowed)
+                {
+                    _driver.Disconnect(peer.Connection);
+                    HandleDisconnect(peer, DisconnectReason.Timeout);
+                    if (!_driver.IsCreated) return;
+                    continue;
+                }
+                if (IsHost && !peer.Announced && !peer.Rejected &&
+                    now - peer.AcceptedAt >= _options.HandshakeTimeoutMilliseconds * 0.001)
+                {
+                    Reject(peer, TransportDisconnectReason.ConnectionTimedOut);
                     continue;
                 }
                 Drain(peer);
@@ -262,7 +286,7 @@ namespace Yu5h1Lib.Transport
             NetworkConnection connection;
             while ((connection = _driver.Accept(out var payload)) != default)
             {
-                var peer = new Peer { Connection = connection };
+                var peer = new Peer { Connection = connection, AcceptedAt = _clock.Seconds };
                 _peers.Add(peer);
 
                 if (!TryReadVersion(payload, out ushort version) || version != _options.ProtocolVersion)
@@ -308,7 +332,7 @@ namespace Yu5h1Lib.Transport
 
         private void SendControl(Peer peer, Frame frame, byte argument = 0)
         {
-            peer.Backlog.Enqueue(new[] { (byte)frame, argument });
+            Enqueue(peer, new[] { (byte)frame, argument });
             Drain(peer);
         }
 
@@ -328,17 +352,23 @@ namespace Yu5h1Lib.Transport
                 frame[0] = (byte)Frame.Data;
                 frame[1] = (byte)(offset + length == payload.Length ? 1 : 0);
                 Buffer.BlockCopy(payload, offset, frame, 2, length);
-                peer.Backlog.Enqueue(frame);
+                Enqueue(peer, frame);
                 offset += length;
             }
             while (offset < payload.Length);
+        }
+
+        private static void Enqueue(Peer peer, byte[] frame)
+        {
+            peer.Backlog.Enqueue(frame);
+            peer.BacklogBytes += frame.Length;
         }
 
         private void Drain(Peer peer)
         {
             while (peer.Backlog.Count > 0 && TrySend(peer.Connection, _reliable, peer.Backlog.Peek()))
             {
-                peer.Backlog.Dequeue();
+                peer.BacklogBytes -= peer.Backlog.Dequeue().Length;
             }
         }
 

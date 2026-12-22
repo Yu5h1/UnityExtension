@@ -38,6 +38,45 @@ namespace Yu5h1Lib.Tests
             }
         }
 
+        [TestCase(0.0)]
+        [TestCase(0.334)]
+        public void AClientNeitherStopsNorGoesBackAfterItsHostStoodStill(double catchUpSeconds)
+        {
+            double seconds = 100;
+            var host = new SynchronizedNetworkClock(Dt, () => seconds) { CatchUpSeconds = catchUpSeconds };
+            var client = new SynchronizedNetworkClock(Dt, () => seconds);
+            client.Follow();
+            uint skipped = 0;
+            host.HostStalled += ticks => skipped += ticks;
+            int stood = 0;
+
+            void Step(bool hostRuns)
+            {
+                seconds += Dt;
+                if (hostRuns)
+                {
+                    host.Advance();
+                    client.AddSample(seconds - 0.02, host.PreciseTick - 0.01 / Dt, seconds);
+                }
+                uint before = client.Tick;
+                client.Advance();
+                Assert.GreaterOrEqual(client.Tick, before, "A client clock never goes back.");
+                if (hostRuns && client.IsSynchronized && client.Tick == before) stood++;
+            }
+
+            for (int i = 0; i < 200; i++) Step(true);
+            stood = 0;
+            for (int i = 0; i < 270; i++) Step(false);
+            Step(true);
+            // The engine makes up part of a long frame with further fixed steps in the same instant.
+            for (int i = 1; i < (int)(catchUpSeconds / Dt); i++) host.Advance();
+            for (int i = 0; i < 300; i++) Step(true);
+
+            Assert.Less(stood, 10, "Steps the client stood still after the host resumed.");
+            Assert.AreEqual(host.Tick, client.Tick, 3.0);
+            Assert.Greater(skipped, 200u);
+        }
+
         [Test]
         public void AHostClockCountsItsOwnAdvances()
         {
