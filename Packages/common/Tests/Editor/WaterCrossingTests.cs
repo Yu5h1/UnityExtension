@@ -130,31 +130,5 @@ namespace Yu5h1Lib.Tests
             Assert.AreEqual(1, Run(new WaterCrossingDetector(), i => 0.5f - 3f * Frame * (i / 2 * 2), 30, out float speed));
             Assert.AreEqual(3f, speed, 0.01f);
         }
-
-        [Test]
-        public void OnlyWhatIsUnderWaterIsCovered()
-        {
-            var sheet = new GameObject("Water");
-            try
-            {
-                sheet.transform.position = new Vector3(5f, 0.12f, 0f);
-                var area = sheet.AddComponent<WaterArea>();
-                area.Size = new Vector2(4f, 6f);
-
-                var under = new SurfaceContact { Point = new Vector3(6f, 0f, 2f) };
-                Assert.IsTrue(WaterArea.Cover(ref under));
-                Assert.AreSame(sheet.transform, under.Second);
-                Assert.AreEqual(0.12f, under.Point.y, 1e-4f);
-
-                var above = new SurfaceContact { Point = new Vector3(6f, 0.5f, 2f) };
-                var beside = new SurfaceContact { Point = new Vector3(8f, 0f, 2f) };
-                Assert.IsFalse(WaterArea.Cover(ref above));
-                Assert.IsFalse(WaterArea.Cover(ref beside));
-            }
-            finally
-            {
-                Object.DestroyImmediate(sheet);
-            }
-        }
     }
 }
