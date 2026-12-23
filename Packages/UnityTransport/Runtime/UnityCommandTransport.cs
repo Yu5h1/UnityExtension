@@ -151,10 +151,10 @@ namespace Yu5h1Lib.Transport
             Open();
             IsHost = false;
             _clock.Follow();
-            if (endpoint.IsLoopback && _driver.Bind(NetworkEndpoint.LoopbackIpv4) != 0)
+            if (!Listen(endpoint.IsLoopback ? NetworkEndpoint.LoopbackIpv4 : NetworkEndpoint.AnyIpv4))
             {
                 Close();
-                throw new InvalidOperationException("Cannot open a loopback socket.");
+                throw new InvalidOperationException("Cannot open a socket.");
             }
 
             var payload = new NativeArray<byte>(ConnectPayloadSize, Allocator.Temp);
@@ -209,6 +209,7 @@ namespace Yu5h1Lib.Transport
                 return;
             }
             _driver.ScheduleUpdate().Complete();
+            if (!IsHost) ClaimOwnConnection();
 
             while (_driver.IsCreated)
             {
@@ -332,6 +333,21 @@ namespace Yu5h1Lib.Transport
             _relistenAt = _clock.Seconds + RelistenSeconds;
             Live.Add(this);
             return false;
+        }
+
+        /// <summary>
+        /// Unity Transport 6.6.0 takes a connection that hears anything before the host's acceptance, lost or
+        /// overtaken on the way, for one that came in from outside: it holds its data back, and a driver that is not
+        /// listening closes it in the next update. A client therefore listens too, and accepting its own connection
+        /// releases the data. Runs before the events are read. Anyone else who reaches this socket is turned away.
+        /// </summary>
+        private void ClaimOwnConnection()
+        {
+            NetworkConnection connection;
+            while ((connection = _driver.Accept()) != default)
+            {
+                if (_peers.Count == 0 || connection != _peers[0].Connection) _driver.Disconnect(connection);
+            }
         }
 
         /// <summary>

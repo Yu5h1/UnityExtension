@@ -41,7 +41,81 @@ namespace Yu5h1Lib.Transport.Tests
             }
         }
 
+        /// <summary>
+        /// Stands between one client and a host on the loopback, losing or overtaking the first datagrams the host
+        /// sends. The first one is its acceptance of the connection.
+        /// </summary>
+        private sealed class Relay : IDisposable
+        {
+            private readonly UdpClient _front = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            private readonly UdpClient _back = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            private readonly IPEndPoint _host;
+            private readonly int _lost;
+            private readonly bool _overtaken;
+            private IPEndPoint _client;
+            private byte[] _held;
+
+            public Relay(int hostPort, int lost, bool overtaken)
+            {
+                _host = new IPEndPoint(IPAddress.Loopback, hostPort);
+                _lost = lost;
+                _overtaken = overtaken;
+            }
+
+            public ushort Port => (ushort)((IPEndPoint)_front.Client.LocalEndPoint).Port;
+
+            /// <summary>Datagrams the host has sent so far.</summary>
+            public int FromHost { get; private set; }
+
+            public void Pump()
+            {
+                while (_front.Available > 0)
+                {
+                    var data = Receive(_front, out var sender);
+                    if (data == null) continue;
+                    _client = sender;
+                    _back.Send(data, data.Length, _host);
+                }
+                while (_back.Available > 0)
+                {
+                    var data = Receive(_back, out _);
+                    if (data == null) continue;
+                    FromHost++;
+                    if (FromHost <= _lost) continue;
+                    if (_overtaken && FromHost == 1)
+                    {
+                        _held = data;
+                        continue;
+                    }
+                    _front.Send(data, data.Length, _client);
+                    if (_held == null) continue;
+                    _front.Send(_held, _held.Length, _client);
+                    _held = null;
+                }
+            }
+
+            private static byte[] Receive(UdpClient socket, out IPEndPoint sender)
+            {
+                sender = new IPEndPoint(IPAddress.Any, 0);
+                try
+                {
+                    return socket.Receive(ref sender);
+                }
+                catch (SocketException)
+                {
+                    return null;
+                }
+            }
+
+            public void Dispose()
+            {
+                _front.Dispose();
+                _back.Dispose();
+            }
+        }
+
         private readonly List<End> _ends = new List<End>();
+        private Relay _relay;
         private Stopwatch _stopwatch;
         private double _due;
 
@@ -57,6 +131,8 @@ namespace Yu5h1Lib.Transport.Tests
         {
             UnityCommandTransport.ShutdownAll();
             _ends.Clear();
+            _relay?.Dispose();
+            _relay = null;
         }
 
         private static UnityCommandTransportOptions Options(ushort version = 1, int disconnectTimeout = 5000) =>
@@ -93,10 +169,12 @@ namespace Yu5h1Lib.Transport.Tests
                 }
                 _due += Dt;
             }
+            _relay?.Pump();
             foreach (var end in _ends.ToArray())
             {
                 if (end.Polling) end.Transport.Poll();
             }
+            _relay?.Pump();
             Thread.Sleep(2);
         }
 
@@ -338,6 +416,86 @@ namespace Yu5h1Lib.Transport.Tests
             Assert.AreEqual(1, host.Disconnected[0].peer);
         }
 
+        [TestCase(0, true, TestName = "JoinsWhenTheWelcomeOvertakesTheAcceptance")]
+        [TestCase(1, false, TestName = "JoinsWhenTheAcceptanceIsLost")]
+        [TestCase(2, false, TestName = "JoinsWhenTheAcceptanceAndTheWelcomeAreLost")]
+        public void AClientThatHearsTheHostBeforeItsAcceptanceStillJoins(int lost, bool overtaken)
+        {
+            var discarded = 0;
+            UnityEngine.Application.LogCallback count = (message, stack, type) =>
+            {
+                if (message.Contains("had not been accepted yet")) discarded++;
+            };
+            UnityEngine.Application.logMessageReceived += count;
+            try
+            {
+                var host = Host();
+                _relay = new Relay(host.Transport.LocalPort, lost, overtaken);
+                var client = new End(Options());
+                client.Transport.Connect("127.0.0.1", _relay.Port);
+                _ends.Add(client);
+
+                Assert.IsTrue(Until(() => host.Connected.Count == 1 && client.Connected.Count == 1), "Both sides announce the peer.");
+                CollectionAssert.IsEmpty(client.Disconnected);
+                Assert.Greater(_relay.FromHost, lost + 1);
+
+                var down = Pattern(20000, 1);
+                var up = Pattern(20000, 2);
+                host.Transport.Send(1, TransportChannel.ReliableControl, down);
+                client.Transport.Send(TransportPeer.HostPeerId, TransportChannel.ReliableControl, up);
+                Assert.IsTrue(Until(() => host.Messages.Count == 1 && client.Messages.Count == 1), "Both directions arrive.");
+                CollectionAssert.AreEqual(down, client.Messages[0].payload);
+                CollectionAssert.AreEqual(up, host.Messages[0].payload);
+                Assert.AreEqual(0, discarded);
+
+                host.Transport.Shutdown();
+                Assert.IsTrue(Until(() => client.Disconnected.Count == 1), "The departure is heard.");
+                Assert.AreEqual(TransportDisconnectReason.HostLeftGracefully, client.Disconnected[0].reason);
+            }
+            finally
+            {
+                UnityEngine.Application.logMessageReceived -= count;
+            }
+        }
+
+        [TestCase((ushort)2, TransportDisconnectReason.VersionMismatch, TestName = "IsToldOfTheVersionWhenTheRefusalOvertakesTheAcceptance")]
+        [TestCase((ushort)1, TransportDisconnectReason.HostFull, TestName = "IsToldTheHostIsFullWhenTheRefusalOvertakesTheAcceptance")]
+        public void ARefusalThatOvertakesTheAcceptanceKeepsItsReason(ushort version, TransportDisconnectReason reason)
+        {
+            var host = Host();
+            if (reason == TransportDisconnectReason.HostFull)
+            {
+                Join(host);
+                Assert.IsTrue(Until(() => host.Connected.Count == 1), "The seat is taken.");
+            }
+            _relay = new Relay(host.Transport.LocalPort, 0, true);
+            var client = new End(Options(version));
+            client.Transport.Connect("127.0.0.1", _relay.Port);
+            _ends.Add(client);
+
+            Assert.IsTrue(Until(() => client.Disconnected.Count == 1), "The refusal arrives.");
+            Assert.AreEqual(reason, client.Disconnected[0].reason);
+        }
+
+        /// <summary>A client listens to keep its own connection, and for nobody else's.</summary>
+        [Test]
+        public void SomeoneConnectingToAClientIsTurnedAway()
+        {
+            var (host, client) = Pair();
+            var stranger = new End(Options());
+            stranger.Transport.Connect("127.0.0.1", client.Transport.LocalPort);
+            _ends.Add(stranger);
+
+            Assert.IsTrue(Until(() => stranger.Disconnected.Count == 1), "The stranger is turned away.");
+            CollectionAssert.IsEmpty(stranger.Connected);
+            Run(0.2);
+            Assert.AreEqual(1, client.Connected.Count);
+            CollectionAssert.IsEmpty(client.Disconnected);
+            CollectionAssert.IsEmpty(client.Messages);
+            Assert.AreEqual(1, host.Connected.Count);
+            CollectionAssert.IsEmpty(host.Disconnected);
+        }
+
         /// <summary>
         /// The host seats new connections after reading the events, and Unity Transport discards data from a
         /// connection that is not seated yet. A newcomer sends nothing until the host has welcomed it.
@@ -490,6 +648,7 @@ namespace Yu5h1Lib.Transport.Tests
             Assert.AreEqual(TransportDisconnectReason.ConnectionTimedOut, client.Disconnected[0].reason);
             Assert.IsEmpty(client.Connected);
             Assert.Throws<ArgumentException>(() => client.Transport.Connect("not-an-address", port));
+            Assert.Throws<ArgumentException>(() => client.Transport.Connect("::1", port));
         }
 
         [Test]
