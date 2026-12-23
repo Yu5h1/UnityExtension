@@ -41,7 +41,7 @@ void FixedUpdate()
 - 客戶端的 socket 也在監聽，只收自己發起的那條連線，其他連進來的一律斷開。原因是 Unity Transport 6.6.0 的缺陷：`SimpleConnectionLayer` 在收到主機的接受回覆前先收到任何封包（接受回覆遺失或被超車）時，把這條連線當成外來的；未監聽的 driver 下一次更新就把它關掉。
 - 限制：上一位的離開與新連線落在同一次 `Poll` 時，座位照常釋放，但離開原因一律回報 `ConnectionTimedOut`（即使對方是正常離開）；若上一位仍有未確認的資料，Unity Transport 會連新連線一起中斷，加入方收到 `ConnectionTimedOut`，再加入一次即可。
 - 限制：玩家在主機停頓期間突然消失時，主機恢復後仍會算完一次逾時才讓出座位，這段期間加入回 `HostFull`。
-- 限制：Unity Transport 的告別封包只送一次、不重送。客戶端離開時這個封包遺失，主機要算完 `DisconnectTimeoutMilliseconds` 才讓出座位（原因回報 `ConnectionTimedOut`），這段期間再加入回 `HostFull`。
+- 主動離開時，除了 Unity Transport 只送一次的告別封包，另外連送三份 `Leaving`（不等待、不重試），收到任一份就視為主動離開。四個封包全部遺失時，主機仍要算完 `DisconnectTimeoutMilliseconds` 才讓出座位（原因回報 `ConnectionTimedOut`），這段期間再加入回 `HostFull`。
 - 限制：`MaxClients` 大於 1 時，只要還有人連著就不換 socket，這段期間離開的人用掉的緩衝區要等全部離開後才收回。
 
 ## 預設值（暫定，待實機調整）

@@ -94,6 +94,22 @@ namespace Yu5h1Lib.Transport.Tests
                 }
             }
 
+            /// <summary>Forwards what the client has sent and not yet been relayed, losing the chosen datagrams.</summary>
+            public int ForwardFromClient(Func<int, int, bool> keep)
+            {
+                var waiting = new List<byte[]>();
+                while (_front.Available > 0)
+                {
+                    var data = Receive(_front, out _);
+                    if (data != null) waiting.Add(data);
+                }
+                for (int i = 0; i < waiting.Count; i++)
+                {
+                    if (keep(i, waiting.Count)) _back.Send(waiting[i], waiting[i].Length, _host);
+                }
+                return waiting.Count;
+            }
+
             private static byte[] Receive(UdpClient socket, out IPEndPoint sender)
             {
                 sender = new IPEndPoint(IPAddress.Any, 0);
@@ -414,6 +430,31 @@ namespace Yu5h1Lib.Transport.Tests
             Assert.AreEqual(1, host.Connected[1]);
             Assert.AreEqual(1, host.Disconnected.Count, "The host is told exactly once that the first player left.");
             Assert.AreEqual(1, host.Disconnected[0].peer);
+        }
+
+        [TestCase(true, TestName = "ALeaversSeatIsFreedWhenTheTransportsNoticeIsLost")]
+        [TestCase(false, TestName = "ALeaversSeatIsFreedWhenOnlyTheTransportsNoticeArrives")]
+        public void ALeaverFreesItsSeatThoughPartOfTheGoodbyeIsLost(bool loseTheLast)
+        {
+            var host = Host();
+            _relay = new Relay(host.Transport.LocalPort, 0, false);
+            var client = new End(Options());
+            client.Transport.Connect("127.0.0.1", _relay.Port);
+            _ends.Add(client);
+            Assert.IsTrue(Until(() => host.Connected.Count == 1 && client.Connected.Count == 1), "Both sides announce the peer.");
+            Run(0.3);
+
+            _relay.Pump();
+            client.Transport.Shutdown();
+            _ends.Remove(client);
+            Thread.Sleep(50);
+            int sent = _relay.ForwardFromClient((index, count) => loseTheLast ? index < count - 1 : index == count - 1);
+
+            Assert.GreaterOrEqual(sent, 2, "The leaver says goodbye more than once.");
+            Assert.IsTrue(Until(() => host.Disconnected.Count == 1, 1), "The seat is freed without waiting for a timeout.");
+            Assert.AreEqual((1, TransportDisconnectReason.LocalShutdown), host.Disconnected[0]);
+            Run(0.3);
+            Assert.AreEqual(1, host.Disconnected.Count, "The host is told once.");
         }
 
         [TestCase(0, true, TestName = "JoinsWhenTheWelcomeOvertakesTheAcceptance")]

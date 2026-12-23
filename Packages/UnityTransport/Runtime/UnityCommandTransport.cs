@@ -53,7 +53,8 @@ namespace Yu5h1Lib.Transport
             Reject,
             Ready,
             Ping,
-            Pong
+            Pong,
+            Leaving
         }
 
         private sealed class Peer
@@ -79,6 +80,7 @@ namespace Yu5h1Lib.Transport
         private const double SyncPingSeconds = 0.02;
         private const double PingSeconds = 0.25;
         private const double RelistenSeconds = 1.0;
+        private const int LeavingCopies = 3;
 
         private static readonly List<UnityCommandTransport> Live = new List<UnityCommandTransport>();
 
@@ -268,6 +270,7 @@ namespace Yu5h1Lib.Transport
                 Live.Remove(this);
             }
             if (!_driver.IsCreated) return;
+            SayLeaving();
             foreach (var peer in _peers)
             {
                 _driver.Disconnect(peer.Connection);
@@ -277,6 +280,21 @@ namespace Yu5h1Lib.Transport
         }
 
         public void Dispose() => Shutdown();
+
+        /// <summary>
+        /// Tells every admitted peer of a deliberate departure several times at once: Unity Transport sends its own
+        /// disconnect notice only once, and losing it would leave the seat taken until the timeout.
+        /// </summary>
+        private void SayLeaving()
+        {
+            var frame = new[] { (byte)Frame.Leaving };
+            foreach (var peer in _peers)
+            {
+                if (!peer.Announced || peer.Rejected) continue;
+                for (int i = 0; i < LeavingCopies; i++) TrySend(peer.Connection, NetworkPipeline.Null, frame);
+            }
+            _driver.ScheduleFlushSend().Complete();
+        }
 
         private void Open()
         {
@@ -493,6 +511,11 @@ namespace Yu5h1Lib.Transport
                 case Frame.Welcome:
                     if (IsHost) return;
                     _welcomed = true;
+                    break;
+                case Frame.Leaving:
+                    if (!peer.Announced) return;
+                    _driver.Disconnect(peer.Connection);
+                    HandleDisconnect(peer, DisconnectReason.ClosedByRemote);
                     break;
                 case Frame.Reject:
                     if (IsHost || bytes.Length < 2) return;
