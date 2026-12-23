@@ -58,6 +58,19 @@ namespace Yu5h1Lib
         [SerializeField, Min(0f), Tooltip("Energy times the softer hardness from which the heavy clips are used.")]
         private float _heavyEnergy = 6f;
 
+        [Header("Footfalls")]
+        [SerializeField, Min(0f), Tooltip("Energy of a footfall from which the heavy step clips are used.")]
+        private float _heavyStepEnergy = 2f;
+        [SerializeField, Tooltip("Loudest a footfall can be. Kept under a light strike so that steps never cover a hit.")]
+        private float _maxStepVolumeDb = -21f;
+        [SerializeField, Min(0.001f), Tooltip("Energy in joules at which a footfall reaches its surface's own volume.")]
+        private float _stepReferenceEnergy = 2300f;
+        [SerializeField, Min(0f), Tooltip("Decibels a footfall gains for ten times the energy. Flatter than the ten of other contacts, so that a slow step is still heard beside a fast one.")]
+        private float _stepDecibelsPerDecade = 5f;
+        [SerializeField, Min(0f)] private float _stepDebrisEnergy = 0.3f;
+        [SerializeField, Min(1), Tooltip("Voices kept for footfalls, apart from those of other contacts.")]
+        private int _maxStepVoices = 8;
+
         [Header("Particles")]
         [SerializeField, Range(0f, 1f)] private float _sparkHardness = 0.8f;
         [SerializeField, Min(0f)] private float _sparkEnergy = 5f;
@@ -70,6 +83,7 @@ namespace Yu5h1Lib
         private readonly List<SurfaceContact> _pending = new List<SurfaceContact>();
         private readonly List<Played> _recent = new List<Played>();
         private readonly List<AudioSource> _voices = new List<AudioSource>();
+        private readonly List<AudioSource> _stepVoices = new List<AudioSource>();
         private readonly Dictionary<ParticleSystem, ParticleSystem> _emitters = new Dictionary<ParticleSystem, ParticleSystem>();
         private readonly Dictionary<AudioClip[], int> _lastClips = new Dictionary<AudioClip[], int>();
 
@@ -78,6 +92,7 @@ namespace Yu5h1Lib
         public ParticleSystem Sparks { get => _sparks; set => _sparks = value; }
         public int MaxVoices { get => _maxVoices; set => _maxVoices = value; }
         public IReadOnlyList<AudioSource> Voices => _voices;
+        public IReadOnlyList<AudioSource> StepVoices => _stepVoices;
 
         protected override void OnInstantiated()
         {
@@ -90,7 +105,7 @@ namespace Yu5h1Lib
         /// <summary>Queues a contact; reports of one pair made before the next presentation merge into the strongest.</summary>
         public void Report(in SurfaceContact contact)
         {
-            if (!isActiveAndEnabled || contact.Speed < _minSpeed) return;
+            if (!isActiveAndEnabled || (!contact.Footfall && contact.Speed < _minSpeed)) return;
 
             for (int i = 0; i < _pending.Count; i++)
             {
@@ -127,7 +142,9 @@ namespace Yu5h1Lib
             if (first == null && second == null) return false;
 
             softer = Mathf.Min(Hardness(first, second), Hardness(second, first));
-            heavy = contact.Energy * softer >= _heavyEnergy;
+            heavy = contact.Footfall
+                ? contact.Energy >= _heavyStepEnergy
+                : contact.Energy * softer >= _heavyEnergy;
             return true;
         }
 
@@ -172,6 +189,16 @@ namespace Yu5h1Lib
             presentation.FirstClip = Voice(first, contact.FirstMass, contact, presentation.Heavy, null, out presentation.FirstVolume);
             presentation.SecondClip = Voice(second, contact.SecondMass, contact, presentation.Heavy, presentation.FirstClip, out presentation.SecondVolume);
 
+            if (contact.Footfall)
+            {
+                if (energy >= _stepDebrisEnergy && second != null && second.StepDebris != null)
+                {
+                    presentation.Debris = Emit(second.StepDebris, contact, energy * _debrisPerJoule, _maxDebris);
+                }
+                Presented?.Invoke(presentation);
+                return;
+            }
+
             if (_sparks != null && softer >= _sparkHardness && energy >= _sparkEnergy &&
                 (first != null && first.Sparks || second != null && second.Sparks))
             {
@@ -206,12 +233,20 @@ namespace Yu5h1Lib
         {
             volume = 0f;
             if (profile == null) return null;
-            AudioClip clip = Pick(heavy ? profile.HeavyClips : profile.LightClips, taken);
+            AudioClip[] clips = contact.Footfall
+                ? heavy ? profile.HeavyStepClips : profile.StepClips
+                : heavy ? profile.HeavyClips : profile.LightClips;
+            AudioClip clip = Pick(clips, taken);
             if (clip == null) return null;
 
-            float decibels = profile.VolumeDb + 10f * Mathf.Log10(Mathf.Max(contact.Energy, 0.0001f) / _referenceEnergy);
-            volume = Mathf.Pow(10f, Mathf.Clamp(decibels, _minVolumeDb, _maxVolumeDb) / 20f);
-            AudioSource voice = TakeVoice(volume);
+            float reference = contact.Footfall ? _stepReferenceEnergy : _referenceEnergy;
+            float perDecade = contact.Footfall ? _stepDecibelsPerDecade : 10f;
+            float decibels = profile.VolumeDb + perDecade * Mathf.Log10(Mathf.Max(contact.Energy, 0.0001f) / reference);
+            float loudest = contact.Footfall ? _maxStepVolumeDb : _maxVolumeDb;
+            volume = Mathf.Pow(10f, Mathf.Clamp(decibels, _minVolumeDb, loudest) / 20f);
+            AudioSource voice = contact.Footfall
+                ? TakeVoice(_stepVoices, _maxStepVoices, volume)
+                : TakeVoice(_voices, _maxVoices, volume);
             if (voice == null)
             {
                 volume = 0f;
@@ -242,16 +277,16 @@ namespace Yu5h1Lib
             return clips[index];
         }
 
-        private AudioSource TakeVoice(float volume)
+        private AudioSource TakeVoice(List<AudioSource> pool, int limit, float volume)
         {
             AudioSource quietest = null;
-            for (int i = 0; i < _voices.Count; i++)
+            for (int i = 0; i < pool.Count; i++)
             {
-                if (!_voices[i].isPlaying) return _voices[i];
-                if (quietest == null || _voices[i].volume < quietest.volume) quietest = _voices[i];
+                if (!pool[i].isPlaying) return pool[i];
+                if (quietest == null || pool[i].volume < quietest.volume) quietest = pool[i];
             }
 
-            if (_voices.Count < _maxVoices)
+            if (pool.Count < limit)
             {
                 var holder = new GameObject("Contact Voice");
                 holder.transform.SetParent(transform, false);
@@ -261,7 +296,7 @@ namespace Yu5h1Lib
                 voice.dopplerLevel = 0f;
                 voice.rolloffMode = AudioRolloffMode.Logarithmic;
                 voice.minDistance = _fullVolumeDistance;
-                _voices.Add(voice);
+                pool.Add(voice);
                 return voice;
             }
 

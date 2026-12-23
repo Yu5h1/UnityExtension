@@ -27,6 +27,11 @@ namespace Yu5h1Lib
         ///   notices the contact sets it: a body struck at one end brings less than its own mass.
         /// </summary>
         public float EffectiveMass;
+        /// <summary>
+        ///   A foot set down or a body landing. It plays the step clips of each side, has no speed gate of its own,
+        ///   stays under the step loudness limit and takes no voice from the other contacts.
+        /// </summary>
+        public bool Footfall;
 
         public float Energy => 0.5f * EffectiveMass * Speed * Speed;
 

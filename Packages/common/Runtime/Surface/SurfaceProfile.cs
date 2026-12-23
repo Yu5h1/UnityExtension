@@ -16,6 +16,12 @@ namespace Yu5h1Lib
         private float _volumeDb;
         [SerializeField] private AudioClip[] _lightClips;
         [SerializeField] private AudioClip[] _heavyClips;
+        [SerializeField, Tooltip("A foot set down softly. Leave empty for a side that makes no step sound of its own.")]
+        private AudioClip[] _stepClips;
+        [SerializeField, Tooltip("A foot set down hard, and a body landing.")]
+        private AudioClip[] _heavyStepClips;
+        [SerializeField, Tooltip("Burst emitted by a footfall with enough energy. Leave empty for ground that raises nothing.")]
+        private ParticleSystem _stepDebris;
         [SerializeField, Tooltip("Burst emitted on contacts with enough energy. Leave empty for a surface that sheds nothing.")]
         private ParticleSystem _debris;
         [SerializeField, Tooltip("Whether a hard enough contact with another hard surface throws sparks.")]
@@ -26,6 +32,9 @@ namespace Yu5h1Lib
         public float VolumeDb { get => _volumeDb; set => _volumeDb = value; }
         public AudioClip[] LightClips { get => _lightClips; set => _lightClips = value; }
         public AudioClip[] HeavyClips { get => _heavyClips; set => _heavyClips = value; }
+        public AudioClip[] StepClips { get => _stepClips; set => _stepClips = value; }
+        public AudioClip[] HeavyStepClips { get => _heavyStepClips; set => _heavyStepClips = value; }
+        public ParticleSystem StepDebris { get => _stepDebris; set => _stepDebris = value; }
         public ParticleSystem Debris { get => _debris; set => _debris = value; }
         public bool Sparks { get => _sparks; set => _sparks = value; }
     }
