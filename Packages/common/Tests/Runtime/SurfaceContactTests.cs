@@ -260,6 +260,8 @@ namespace Yu5h1Lib.Tests
 
         /// <summary>
         ///   Contacts are read on every step, so what only touches, slides or rolls must stay below the threshold.
+        ///   The distances only show that the bodies did move; how far a box dragged along a wall gets varies from
+        ///   run to run, between about 2.7 and 4 metres.
         /// </summary>
         [UnityTest]
         public IEnumerator SlidRolledRubbedAndCarriedBodies_StaySilent()
@@ -299,7 +301,7 @@ namespace Yu5h1Lib.Tests
             yield return null;
 
             Assert.Greater(shoved.position.x, 1f);
-            Assert.Greater(rubbed.position.x, 3f);
+            Assert.Greater(rubbed.position.x, 2f);
             Assert.Greater(load.position.x, 1f);
             Assert.AreEqual(0, _presented.Count, string.Join("; ",
                 _presented.Select(item => $"{item.Contact.First.name} v={item.Contact.Speed:F2}")));
