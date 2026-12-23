@@ -22,6 +22,8 @@ namespace Yu5h1Lib
         private AudioClip[] _heavyStepClips;
         [SerializeField, Tooltip("Burst emitted by a footfall with enough energy. Leave empty for ground that raises nothing.")]
         private ParticleSystem _stepDebris;
+        [SerializeField, Min(0), Tooltip("For a liquid: particles even the lightest footfall throws, more following the harder it lands. 0 leaves a light footfall clean.")]
+        private int _splash;
         [SerializeField, Tooltip("Burst emitted on contacts with enough energy. Leave empty for a surface that sheds nothing.")]
         private ParticleSystem _debris;
         [SerializeField, Tooltip("Whether a hard enough contact with another hard surface throws sparks.")]
@@ -35,6 +37,7 @@ namespace Yu5h1Lib
         public AudioClip[] StepClips { get => _stepClips; set => _stepClips = value; }
         public AudioClip[] HeavyStepClips { get => _heavyStepClips; set => _heavyStepClips = value; }
         public ParticleSystem StepDebris { get => _stepDebris; set => _stepDebris = value; }
+        public int Splash { get => _splash; set => _splash = value; }
         public ParticleSystem Debris { get => _debris; set => _debris = value; }
         public bool Sparks { get => _sparks; set => _sparks = value; }
     }

@@ -68,6 +68,8 @@ namespace Yu5h1Lib
         [SerializeField, Min(0f), Tooltip("Decibels a footfall gains for ten times the energy. Flatter than the ten of other contacts, so that a slow step is still heard beside a fast one.")]
         private float _stepDecibelsPerDecade = 5f;
         [SerializeField, Min(0f)] private float _stepDebrisEnergy = 0.3f;
+        [SerializeField, Min(0f), Tooltip("Particles a footfall on a splashing surface throws for the square root of its energy, on top of what even the lightest throws.")]
+        private float _splashPerRootJoule = 4f;
         [SerializeField, Min(1), Tooltip("Voices kept for footfalls, apart from those of other contacts.")]
         private int _maxStepVoices = 8;
 
@@ -191,9 +193,12 @@ namespace Yu5h1Lib
 
             if (contact.Footfall)
             {
-                if (energy >= _stepDebrisEnergy && second != null && second.StepDebris != null)
+                if (second != null && second.StepDebris != null)
                 {
-                    presentation.Debris = Emit(second.StepDebris, contact, energy * _debrisPerJoule, _maxDebris);
+                    float amount = second.Splash > 0
+                        ? second.Splash + Mathf.Sqrt(energy) * _splashPerRootJoule
+                        : energy >= _stepDebrisEnergy ? energy * _debrisPerJoule : 0f;
+                    presentation.Debris = Emit(second.StepDebris, contact, amount, _maxDebris);
                 }
                 Presented?.Invoke(presentation);
                 return;

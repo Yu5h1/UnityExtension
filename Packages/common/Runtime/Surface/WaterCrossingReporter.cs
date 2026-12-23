@@ -16,9 +16,12 @@ namespace Yu5h1Lib
         [SerializeField] private WaterCrossingDetector _crossing = new WaterCrossingDetector();
         [SerializeField, Range(0f, 1f), Tooltip("Share of that weight heard when the object leaves the water.")]
         private float _leavingShare = 0.25f;
+        [SerializeField, Min(0f), Tooltip("Farthest the object travels from one frame to the next, in meters. Seen farther off it was put there, which is no crossing.")]
+        private float _maximumMove = 1.2f;
 
         private Renderer[] _renderers;
         private Rigidbody _body;
+        private Vector3 _seen;
 
         private void OnEnable()
         {
@@ -34,6 +37,8 @@ namespace Yu5h1Lib
                 _crossing.Clear();
                 return;
             }
+            if ((bounds.center - _seen).sqrMagnitude > _maximumMove * _maximumMove) _crossing.Clear();
+            _seen = bounds.center;
             if (!_crossing.Sample(bounds.min.y - water.Height, Time.deltaTime, out float speed, out bool entering)) return;
 
             ContactPresenter presenter = ContactPresenter.instance;
