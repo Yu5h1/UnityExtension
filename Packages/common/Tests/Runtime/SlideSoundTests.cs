@@ -174,6 +174,20 @@ namespace Yu5h1Lib.Tests
         }
 
         [UnityTest]
+        public IEnumerator SlidingUnderWaterIsQuiet()
+        {
+            GameObject sheet = Create(new GameObject("Water"));
+            sheet.transform.position = new Vector3(0f, Size.y * 2f, 0f);
+            sheet.AddComponent<Surface>().Profile = _soft;
+            sheet.AddComponent<WaterArea>().Size = new Vector2(20f, 20f);
+            GameObject box = Placed(0f, 0f);
+            int heard = 0;
+            yield return Run(60, 1f, (_, deltaTime) => box.transform.position += Vector3.right * (2f * deltaTime),
+                _ => heard += Sounding);
+            Assert.AreEqual(0, heard);
+        }
+
+        [UnityTest]
         public IEnumerator ManyThingsSlidingKeepToTheVoiceLimit()
         {
             List<GameObject> boxes = Enumerable.Range(0, 10).Select(i => Placed(0f, i)).ToList();
