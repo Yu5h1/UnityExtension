@@ -32,7 +32,7 @@ namespace Yu5h1Lib
 
         private void LateUpdate()
         {
-            if (!TryBounds(out Bounds bounds) || !WaterArea.TryFind(bounds.center, out WaterArea water))
+            if (!RendererBounds.TryGet(_renderers, out Bounds bounds) || !WaterArea.TryFind(bounds.center, out WaterArea water))
             {
                 _crossing.Clear();
                 return;
@@ -58,20 +58,6 @@ namespace Yu5h1Lib
                 Speed = speed,
                 EffectiveMass = mass
             });
-        }
-
-        private bool TryBounds(out Bounds bounds)
-        {
-            bounds = default;
-            bool found = false;
-            foreach (Renderer part in _renderers)
-            {
-                if (part == null || !part.enabled || part is ParticleSystemRenderer) continue;
-                if (found) bounds.Encapsulate(part.bounds);
-                else bounds = part.bounds;
-                found = true;
-            }
-            return found;
         }
     }
 }

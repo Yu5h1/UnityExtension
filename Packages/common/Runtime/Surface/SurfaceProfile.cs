@@ -20,6 +20,8 @@ namespace Yu5h1Lib
         private AudioClip[] _stepClips;
         [SerializeField, Tooltip("A foot set down hard, and a body landing.")]
         private AudioClip[] _heavyStepClips;
+        [SerializeField, Tooltip("Looped while something slides or rolls with this side. Leave empty for a side that makes no such sound.")]
+        private AudioClip _slideClip;
         [SerializeField, Tooltip("Burst emitted by a footfall with enough energy. Leave empty for ground that raises nothing.")]
         private ParticleSystem _stepDebris;
         [SerializeField, Min(0), Tooltip("For a liquid: particles even the lightest footfall throws, more following the harder it lands. 0 leaves a light footfall clean.")]
@@ -36,6 +38,7 @@ namespace Yu5h1Lib
         public AudioClip[] HeavyClips { get => _heavyClips; set => _heavyClips = value; }
         public AudioClip[] StepClips { get => _stepClips; set => _stepClips = value; }
         public AudioClip[] HeavyStepClips { get => _heavyStepClips; set => _heavyStepClips = value; }
+        public AudioClip SlideClip { get => _slideClip; set => _slideClip = value; }
         public ParticleSystem StepDebris { get => _stepDebris; set => _stepDebris = value; }
         public int Splash { get => _splash; set => _splash = value; }
         public ParticleSystem Debris { get => _debris; set => _debris = value; }

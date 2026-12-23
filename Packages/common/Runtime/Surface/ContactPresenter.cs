@@ -27,6 +27,15 @@ namespace Yu5h1Lib
             public int Debris;
         }
 
+        private class Loop
+        {
+            public UnityEngine.Object Body;
+            public AudioClip Clip;
+            public AudioSource Voice;
+            public float Target;
+            public int Frame;
+        }
+
         private struct Played
         {
             public SurfaceContact Contact;
@@ -73,6 +82,16 @@ namespace Yu5h1Lib
         [SerializeField, Min(1), Tooltip("Voices kept for footfalls, apart from those of other contacts.")]
         private int _maxStepVoices = 8;
 
+        [Header("Sliding")]
+        [SerializeField, Min(0), Tooltip("Sliding loops heard at once; a louder one takes the place of the quietest.")]
+        private int _maxSlideVoices = 6;
+        [SerializeField, Min(0.01f), Tooltip("Sliding speed at which a loop plays at its surface's own volume.")]
+        private float _slideReferenceSpeed = 3f;
+        [SerializeField, Tooltip("Loudest a sliding loop can be. Kept under strikes.")]
+        private float _maxSlideVolumeDb = -12f;
+        [SerializeField, Min(0.001f)] private float _slideRiseSeconds = 0.05f;
+        [SerializeField, Min(0.001f)] private float _slideFallSeconds = 0.2f;
+
         [Header("Particles")]
         [SerializeField, Range(0f, 1f)] private float _sparkHardness = 0.8f;
         [SerializeField, Min(0f)] private float _sparkEnergy = 5f;
@@ -86,6 +105,8 @@ namespace Yu5h1Lib
         private readonly List<Played> _recent = new List<Played>();
         private readonly List<AudioSource> _voices = new List<AudioSource>();
         private readonly List<AudioSource> _stepVoices = new List<AudioSource>();
+        private readonly List<AudioSource> _slideVoices = new List<AudioSource>();
+        private readonly List<Loop> _loops = new List<Loop>();
         private readonly Dictionary<ParticleSystem, ParticleSystem> _emitters = new Dictionary<ParticleSystem, ParticleSystem>();
         private readonly Dictionary<AudioClip[], int> _lastClips = new Dictionary<AudioClip[], int>();
 
@@ -95,6 +116,8 @@ namespace Yu5h1Lib
         public int MaxVoices { get => _maxVoices; set => _maxVoices = value; }
         public IReadOnlyList<AudioSource> Voices => _voices;
         public IReadOnlyList<AudioSource> StepVoices => _stepVoices;
+        public IReadOnlyList<AudioSource> SlideVoices => _slideVoices;
+        public int MaxSlideVoices { get => _maxSlideVoices; set => _maxSlideVoices = value; }
 
         protected override void OnInstantiated()
         {
@@ -130,6 +153,115 @@ namespace Yu5h1Lib
             }
         }
 
+        /// <summary>
+        /// Keeps the sliding loops of a body going for this frame. The first side is the sliding body; each side with
+        /// a sliding clip answers with its own loop. A loop that is not asked for again fades out.
+        /// </summary>
+        public void Slide(in SurfaceContact contact)
+        {
+            if (!isActiveAndEnabled || !TryDescribe(contact, out var first, out var second, out _, out _)) return;
+            Sustain(first, contact.FirstMass, contact);
+            if (second != first) Sustain(second, contact.FirstMass, contact);
+        }
+
+        /// <summary>Cuts a body's sliding loops at once, for one that was picked up, moved or switched off.</summary>
+        public void StopSlide(UnityEngine.Object body)
+        {
+            for (int i = _loops.Count - 1; i >= 0; i--)
+            {
+                if (_loops[i].Body == body) End(i);
+            }
+        }
+
+        private void Sustain(SurfaceProfile profile, float mass, in SurfaceContact contact)
+        {
+            if (profile == null || profile.SlideClip == null || contact.Speed <= 0f) return;
+
+            float decibels = profile.VolumeDb + 20f * Mathf.Log10(contact.Speed / _slideReferenceSpeed);
+            float volume = Mathf.Pow(10f, Mathf.Clamp(decibels, _minVolumeDb, _maxSlideVolumeDb) / 20f);
+            Loop loop = null;
+            foreach (Loop playing in _loops)
+            {
+                if (playing.Body == contact.First && playing.Clip == profile.SlideClip) loop = playing;
+            }
+            if (loop == null)
+            {
+                AudioSource voice = TakeSlideVoice(volume);
+                if (voice == null) return;
+                loop = new Loop { Body = contact.First, Clip = profile.SlideClip, Voice = voice };
+                _loops.Add(loop);
+                voice.clip = profile.SlideClip;
+                voice.loop = true;
+                voice.volume = 0f;
+                voice.time = UnityEngine.Random.Range(0f, profile.SlideClip.length * 0.9f);
+                voice.Play();
+            }
+
+            loop.Target = volume;
+            loop.Frame = Time.frameCount;
+            loop.Voice.transform.position = contact.Point;
+            loop.Voice.pitch = mass > 0f
+                ? Mathf.Clamp(Mathf.Pow(mass / profile.ReferenceMass, -1f / 3f), _pitchRange.x, _pitchRange.y)
+                : 1f;
+        }
+
+        private AudioSource TakeSlideVoice(float volume)
+        {
+            foreach (AudioSource voice in _slideVoices)
+            {
+                if (!_loops.Exists(loop => loop.Voice == voice)) return voice;
+            }
+            if (_slideVoices.Count < _maxSlideVoices)
+            {
+                AudioSource voice = NewVoice("Slide Voice");
+                _slideVoices.Add(voice);
+                return voice;
+            }
+
+            int quietest = -1;
+            for (int i = 0; i < _loops.Count; i++)
+            {
+                if (quietest < 0 || _loops[i].Target < _loops[quietest].Target) quietest = i;
+            }
+            if (quietest < 0 || _loops[quietest].Target >= volume) return null;
+            AudioSource taken = _loops[quietest].Voice;
+            End(quietest);
+            return taken;
+        }
+
+        private void FadeLoops()
+        {
+            float loudest = Mathf.Pow(10f, _maxSlideVolumeDb / 20f);
+            for (int i = _loops.Count - 1; i >= 0; i--)
+            {
+                Loop loop = _loops[i];
+                if (loop.Body == null)
+                {
+                    End(i);
+                    continue;
+                }
+                bool asked = Time.frameCount - loop.Frame <= 1;
+                float target = asked ? loop.Target : 0f;
+                float seconds = target > loop.Voice.volume ? _slideRiseSeconds : _slideFallSeconds;
+                loop.Voice.volume = Time.deltaTime > 0f
+                    ? Mathf.MoveTowards(loop.Voice.volume, target, loudest * Time.deltaTime / seconds)
+                    : 0f;
+                if (!asked && loop.Voice.volume <= 0f) End(i);
+            }
+        }
+
+        private void End(int index)
+        {
+            AudioSource voice = _loops[index].Voice;
+            if (voice != null) voice.Stop();
+            _loops.RemoveAt(index);
+        }
+
+        private void OnDisable()
+        {
+            for (int i = _loops.Count - 1; i >= 0; i--) End(i);
+        }
+
         private bool TryDescribe(
             in SurfaceContact contact,
             out SurfaceProfile first,
@@ -163,6 +295,7 @@ namespace Yu5h1Lib
                 Present(contact, first, second, softer, heavy);
             }
             _pending.Clear();
+            FadeLoops();
         }
 
         private bool IsRepeat(in SurfaceContact contact, bool heavy)
@@ -293,14 +426,7 @@ namespace Yu5h1Lib
 
             if (pool.Count < limit)
             {
-                var holder = new GameObject("Contact Voice");
-                holder.transform.SetParent(transform, false);
-                var voice = holder.AddComponent<AudioSource>();
-                voice.playOnAwake = false;
-                voice.spatialBlend = 1f;
-                voice.dopplerLevel = 0f;
-                voice.rolloffMode = AudioRolloffMode.Logarithmic;
-                voice.minDistance = _fullVolumeDistance;
+                AudioSource voice = NewVoice("Contact Voice");
                 pool.Add(voice);
                 return voice;
             }
@@ -308,6 +434,19 @@ namespace Yu5h1Lib
             if (quietest == null || quietest.volume >= volume) return null;
             quietest.Stop();
             return quietest;
+        }
+
+        private AudioSource NewVoice(string name)
+        {
+            var holder = new GameObject(name);
+            holder.transform.SetParent(transform, false);
+            var voice = holder.AddComponent<AudioSource>();
+            voice.playOnAwake = false;
+            voice.spatialBlend = 1f;
+            voice.dopplerLevel = 0f;
+            voice.rolloffMode = AudioRolloffMode.Logarithmic;
+            voice.minDistance = _fullVolumeDistance;
+            return voice;
         }
 
         private int Emit(ParticleSystem source, in SurfaceContact contact, float amount, int max)
