@@ -35,6 +35,16 @@ namespace Yu5h1Lib
 
         public TagOption tagOption;
 
+        /// <summary>Creates a mask without layers, which rejects everything until layers are set.</summary>
+        public TagLayerMask() { }
+
+        /// <summary>Creates a mask over <paramref name="layers"/> that does not restrict by tag.</summary>
+        public TagLayerMask(LayerMask layers)
+        {
+            _layers = layers;
+            tagOption = new TagOption();
+        }
+
         public bool Validate(Behaviour behaviour,Component other)
             => behaviour.isActiveAndEnabled && Validate(other);
         public bool Validate(Component other)

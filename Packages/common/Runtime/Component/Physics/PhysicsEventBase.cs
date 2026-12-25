@@ -2,37 +2,39 @@ using UnityEngine;
 
 namespace Yu5h1Lib
 {
+    /// <summary>
+    /// Shared base of physics event components: a <see cref="TagLayerMask"/> decides what may pass and a
+    /// <see cref="Repeater"/> decides how many times.
+    /// <para>Enabling the component resets the count, and using up a finite count disables it.
+    /// A newly added component, or saved data without these fields, passes every layer an unlimited number of times.</para>
+    /// </summary>
     public abstract class PhysicsEventBase : BaseMonoBehaviour
     {
-        [SerializeField] protected TagLayerMask _filter;
+        [SerializeField] protected TagLayerMask _filter = new TagLayerMask(~0);
 
-        [SerializeField, Tooltip("-1 = unlimited")]
-        private int _maxCount = -1;
-
-        private int _counter;
+        [SerializeField, Tooltip("Count: -1 = unlimited, 0 = never.")]
+        private Repeater _repeater = new Repeater();
 
         public TagLayerMask filter => _filter;
-        public int maxCount => _maxCount;
-        public int counter => _counter;
+        public Repeater repeater => _repeater;
 
         protected virtual void OnEnable()
         {
-            _counter = 0;
+            _repeater.Reset();
         }
 
         protected bool Pass(Component other)
         {
             if (!isActiveAndEnabled) return false;
             if (!_filter.Validate(other)) return false;
-            if (_maxCount > 0 && _counter >= _maxCount) return false;
+            if (_repeater.IsResolved) return false;
             return true;
         }
 
         protected void IncrementCounter()
         {
-            if (_maxCount <= 0) return;
-            _counter++;
-            if (_counter >= _maxCount)
+            _repeater.Resolve();
+            if (_repeater.IsResolved)
                 enabled = false;
         }
     }

@@ -31,7 +31,21 @@ namespace Yu5h1Lib
         {
             if (obj != null) obj?.SetActive(false);
         }
-        
+
+        private Coroutine _selfDeactivation;
+
+        /// <summary>
+        /// Deactivate this component's own GameObject after <paramref name="seconds"/> of scaled time.
+        /// A call made while one is pending replaces it.
+        /// <para>The wait does not advance while <see cref="Time.timeScale"/> is 0. Deactivating or destroying
+        /// the GameObject cancels it, disabling this component does not. Zero or negative seconds still wait
+        /// for a later frame. It cannot be started while the GameObject is inactive.</para>
+        /// </summary>
+        public void DeactivateSelfAfter(float seconds)
+            => this.DelayInvoke(ref _selfDeactivation, DeactivateSelf, seconds);
+
+        private void DeactivateSelf() => gameObject.SetActive(false);
+
 
         // ============ Lifecycle ============
 
