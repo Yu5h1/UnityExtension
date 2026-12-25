@@ -10,7 +10,10 @@ Usage:
   Temp/UnityLockfile locked. A lockfile nobody holds is a leftover (Unity leaves it when batchmode
   exits on compile errors); the runner deletes it, prints one line saying so, and continues.
 - Writes the log to <project's parent>/<project name>-Build/logs/ unless --log-dir is given.
-- Kills the Unity process tree when the timeout expires.
+- On Windows the editor, and everything it starts, runs on a desktop of its own (desktop_process.py), so it
+  cannot take the keyboard from the person at the machine. If that desktop cannot be made, it refuses to start.
+- Kills the Unity process tree when the timeout expires or the runner is interrupted; on Windows the tree also
+  ends when the runner is ended from outside.
 - Prints a summary (editor, seconds, exit code, compile errors) and exits with Unity's exit code;
   2 means it refused to start, 124 means it timed out.
 
@@ -32,6 +35,9 @@ import xml.etree.ElementTree as ET
 
 import unity_paths
 
+if os.name == "nt":
+    import desktop_process
+
 
 def editor_for(project):
     version_file = os.path.join(project, "ProjectSettings", "ProjectVersion.txt")
@@ -46,6 +52,12 @@ def kill_tree(pid):
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
     else:
         os.kill(pid, 9)
+
+
+def start_editor(command):
+    if os.name == "nt":
+        return desktop_process.Process(command)
+    return subprocess.Popen(command)
 
 
 def remove_stale_lockfile(path):
@@ -148,13 +160,22 @@ def main(argv=None):
             cmd += ["-testResults", results]
 
     start = time.time()
-    proc = subprocess.Popen(cmd)
+    try:
+        proc = start_editor(cmd)
+    except OSError as e:
+        print(f"refused: cannot start the editor: {e}", file=sys.stderr)
+        return 2
     try:
         code = proc.wait(timeout=args.timeout)
         timed_out = False
+        if os.name == "nt":
+            proc.release()
     except subprocess.TimeoutExpired:
         kill_tree(proc.pid)
         code, timed_out = 124, True
+    except BaseException:
+        kill_tree(proc.pid)
+        raise
     seconds = round(time.time() - start)
 
     errors = []
