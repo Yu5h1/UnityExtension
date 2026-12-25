@@ -3,7 +3,17 @@ using UnityEngine.Events;
 
 namespace Yu5h1Lib
 {
-    public abstract class TriggerEvent : BaseMonoBehaviour { }
+    /// <summary>
+    /// Non-generic type of the trigger event components.
+    /// </summary>
+    public abstract class TriggerEvent : PhysicsEventBase { }
+
+    /// <summary>
+    /// Enter and exit events of trigger colliders. Both require the component to be enabled, the other collider to
+    /// pass <see cref="PhysicsEventBase.filter"/> and <see cref="Validate"/>, and
+    /// <see cref="PhysicsEventBase.repeater"/> to have a count left.
+    /// <para>Only entries are counted. Using up a finite count disables the component, so no exit is sent afterwards.</para>
+    /// </summary>
     public abstract class TriggerEvent<TEvent, TCollider> : TriggerEvent
                                                             where TEvent : UnityEventBase
                                                             where TCollider : Component
@@ -15,12 +25,6 @@ namespace Yu5h1Lib
         [SerializeField] protected TEvent _entered;
         [SerializeField] protected TEvent _exited;
 
-        /// <summary> Maximum trigger count. -1 or 0 = unlimited. </summary>
-        [SerializeField, Header("limit of trigger")]
-        private int _count = -1;
-        public int count => _count;
-        public int counter { get; set; }
-
         public bool NotAllowTriggerExit;
 
         public abstract bool GetIsTrigger(TCollider collider);
@@ -31,7 +35,6 @@ namespace Yu5h1Lib
         {
             foreach (var c in GetComponents<TCollider>())
                 SetIsTrigger(c,true);
-            counter = 0;
         }
         public virtual bool Validate(TCollider other) => true;
 
@@ -39,15 +42,10 @@ namespace Yu5h1Lib
         {
             if (ignoreTrigger && GetIsTrigger(other))
                 return;
-            if (!Validate(other))
+            if (!Pass(other) || !Validate(other))
                 return;
 
-            if (count > 0)
-            {
-                counter++;
-                if (counter >= count)
-                    enabled = false;
-            }
+            IncrementCounter();
             if (other.TryGetComponent(out TriggerReceiver receiver))
                 receiver.InvokeEnter(this);
             InvokeTEvent(other, _entered);
@@ -56,7 +54,7 @@ namespace Yu5h1Lib
         {
             if (NotAllowTriggerExit)
                 return;
-            if (!Validate(other))
+            if (!Pass(other) || !Validate(other))
                 return;
             if (other.TryGetComponent(out TriggerReceiver receiver))
                 receiver.InvokeExit(this);
