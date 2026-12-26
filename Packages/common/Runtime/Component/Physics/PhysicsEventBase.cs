@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace Yu5h1Lib
@@ -17,6 +18,18 @@ namespace Yu5h1Lib
 
         public TagLayerMask filter => _filter;
         public Repeater repeater => _repeater;
+
+        /// <summary>
+        /// Asked before an exit event is sent; <c>true</c> holds the event back. Null sends every exit.
+        /// <para>A project sets it once, at <see cref="RuntimeInitializeLoadType.BeforeSceneLoad"/> or later, to silence
+        /// the exits Unity reports while a scene is being replaced. It is cleared on every Play Mode start.</para>
+        /// </summary>
+        public static Func<bool> ExitSuppressor { get; set; }
+
+        protected static bool IsExitSuppressed => ExitSuppressor?.Invoke() == true;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetExitSuppressor() => ExitSuppressor = null;
 
         protected virtual void OnEnable()
         {

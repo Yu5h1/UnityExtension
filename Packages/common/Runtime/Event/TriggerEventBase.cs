@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.Serialization;
 
 namespace Yu5h1Lib
 {
@@ -22,8 +23,8 @@ namespace Yu5h1Lib
         private bool _ignoreTrigger = true;
         public bool ignoreTrigger => _ignoreTrigger;
 
-        [SerializeField] protected TEvent _entered;
-        [SerializeField] protected TEvent _exited;
+        [SerializeField, FormerlySerializedAs("OnTriggerEnter2DEvent")] protected TEvent _entered;
+        [SerializeField, FormerlySerializedAs("TriggerExit2D")] protected TEvent _exited;
 
         public bool NotAllowTriggerExit;
 
@@ -52,7 +53,7 @@ namespace Yu5h1Lib
         }
         protected void OnExited(TCollider other)
         {
-            if (NotAllowTriggerExit)
+            if (NotAllowTriggerExit || IsExitSuppressed)
                 return;
             if (!Pass(other) || !Validate(other))
                 return;
