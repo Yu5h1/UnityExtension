@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-12-16T15:48:48.112238+00:00",
+  "updated_at": "2026-12-27T07:13:59.350347+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -3465,6 +3465,148 @@
               "actor": "codex",
               "at": "2026-11-17T12:44:10.592805+00:00",
               "session": "VCP Timer 遷移"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "timer-refactor",
+      "title": "Timer 重構：單次計時，重複交給 Repeater",
+      "status": "in_progress",
+      "summary": "方向已定案：Timer 只做單次計時，重複次數交給 Repeater。KFC A005 與 VCP 思考提示已改接並驗證；VCP 還有一個場景物件與一行程式待改接，完成後才能退役 Core 的內建重複。",
+      "goal_ref": {
+        "document": "Documentation/Timer_Refactor.md#問題與目標"
+      },
+      "completed_items": [
+        {
+          "id": "consumer-survey",
+          "title": "盤點受影響專案並寫出各專案的改接方式（2026-12-27） [受影響的專案](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#受影響的專案)",
+          "status": "done",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.350347+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "done",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.353Z",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "vcp-thinking-repeater",
+          "title": "VCP 思考提示改用 Repeater 計次並驗證（VCP cfa8249，2026-11-17）",
+          "status": "done",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.350347+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "done",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.352Z",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "kfc-a005-repeater",
+          "title": "KFC A005 陷阱改用單次 Timer 加 Repeater 並驗證（KFC b8637af，2026-11-17）",
+          "status": "done",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.350347+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "done",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.351Z",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "wait-single-run",
+          "title": "等待物件綁定單一輪計時（Core 799c47c）",
+          "status": "done",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.350347+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "done",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.350347+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        }
+      ],
+      "pending_items": [
+        {
+          "id": "vcp-consumer-migration",
+          "title": "確認 VCP 完成兩項改接：vcp_AudioClient 的閒置動作、移除重複次數的寫入 [給 VCP 的需求](/document/?scope=unity-extension&path=Documentation%2FRequirements.Virtual-Chat-Partner.md)",
+          "status": "planned",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.350347+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "retire-builtin-repeat",
+          "title": "退役內建重複：Core Timer、TimerEvent 與 Behaviours.Timer 移除重複成員（改 Core 前先取得使用者授權） [退役時移除的部分](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#退役時移除的部分)",
+          "status": "planned",
+          "waits_for": [
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "vcp-consumer-migration"
+            }
+          ],
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.350347+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "retirement-regression",
+          "title": "退役後回歸：兩個編輯器載入 Core，KFC、VCP、蹦火編譯，已通過的使用點重跑 [退役驗收](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#退役)",
+          "status": "planned",
+          "waits_for": [
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "retire-builtin-repeat"
+            }
+          ],
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-27T07:13:59.350347+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
             }
           ]
         }

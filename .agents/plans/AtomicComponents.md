@@ -75,30 +75,11 @@
 - **進度（normalized 0..1）不放 base**（2026-06-12 拍板）：只有「有限」resolver 有進度（Repeater = `index/count`），Random 無進度。要進度的繼承者自己加 `normalized` property（仿 `Timer.normalized`），base/介面維持乾淨
 - **`Resolving`/`Resolved` 不互斥**（2026-06-12 拍板，使用者否決互斥案）：完成那一步兩個都 fire。re-arm 靠 `Reset()`（Unity 端在 `OnEnable` reset repeater；Timer 自己有 reset）。⚠️ watch-point：若 inspector 把 `_resolving → Timer.restart` 接線，完成步也 fire `_resolving` → 可能多跑一個 interval；使用者知情、選擇用 Reset 處理而非互斥
 
-## Timer 整合（real consumer，planned；2026-06-12）
+## Timer 整合
 
-- **Timer 不繼承 `Resolver<T>`**：繼承後序列化事件名變 `resolved`，跟 Timer 既有 `completed` 語意打架——**vocabulary mismatch = 「不是 is-a」的訊號**。Timer 是 Repeater 的 **consumer/composer，不是 is-a Resolver**。
-- Timer 保留既有 Inspector 事件接線，重複計數交給 `RepeaterObject`。`_Completed` 以 UnityEvent 呼叫 `RepeaterObject.Resolve()`，`_resolving` 觸發 `Timer.Start()` 開始下一輪。`_resolved` 表示重啟次數已用完，最後一輪實際結束由 Timer 的完成事件判斷。
-- 2026-11-17 的 MotionGen 隔離驗證直接接具體的 `RepeaterObject`，確認三輪、UnityEvent 順序及舊 `Wait` 的隔離。原場景接線仍使用 Timer 內建 repeat。`IResolver<int>` 的值輸出與 `IResolver<T>` 的多型抽換需由各自的使用案例驗證。
+Timer 是 Repeater 的使用者，不繼承 `Resolver<T>`。接線方式、受影響專案、改接與退役的驗收都在 [Timer 重構計畫](../../Documentation/Timer_Refactor.md)（Task ID `timer-refactor`）。
 
-### 內建 repeat 與 loop 的遷移驗收
-
-2026-11-17 的本機盤點從 C#、Scene、Prefab、Prefab 實例覆寫及 UnityEvent 找到以下使用點。VCP 有執行期設定的案例，場景裡的 `RepeatCount` 為 `0` 仍需查程式。
-
-| 使用點 | 原有行為 | 改接 Repeater 的驗收條件 |
-|---|---|---|
-| MotionGen `Assets/Test/test.unity` 的 `GameObject` | 每輪 1 秒，`RepeatCount = 2`。`_Repeated`、`_FinalRepetition`、`_Completed` 各自接到 `Log`。 | 正好跑三輪。第一輪結束觸發 `_Repeated`，第二輪結束先觸發 `_FinalRepetition` 再觸發 `_Repeated`，第三輪結束觸發 `_Completed`，隨後停止。新一輪啟動後，輪詢舊 `Wait` 會結束等待，呼叫舊 `Wait.Reset()` 也不會改動新一輪。 |
-| KFC `Assets/Scenes/A005.unity` 的 `TentacleTrap` | `TimerEventHandler.events[0]` 的 `RepeatCount = -1`。每 5 秒透過 `_Repeated` 呼叫同物件的 `Caster.Cast()`。 | 啟用後每滿 5 秒呼叫一次 `Cast()`。停用後停止呼叫，重新啟用後重新計時，滿 5 秒才觸發。 |
-| VCP `Assets/Scene/ChatScene.unity` 的 `sequential` 請求 | `SequentialChatRequestData.Init()` 將 `ThinkingTimer.repeatCount` 設為 `-1`。`Repeated` 呼叫 `OnThinkingTimerTick`，依累計次數更新省略號或秒數。 | 每次請求從零開始計數，等待期間每秒更新一次並保留現有的顯示條件。請求結束後停止更新，下一次請求從零重新開始。 |
-| VCP `Assets/Scene/vcp_AudioClient.unity` 的 `characterplatform` | `RepeatCount = -1`。每 15 秒透過 `_Repeated` 呼叫同物件的 `CharacterOption.TryPlay`。盤點時這個場景未啟用於建置。 | 若保留場景，每滿 15 秒呼叫一次 `TryPlay`，沿用原有參數。停止後不追加呼叫，重新啟動後從頭計時 15 秒。 |
-
-Timer 內建 repeat 與 loop 保留到仍受支援的消費端都完成遷移及驗收。退役前一併確認 C# 呼叫、Scene、Prefab、實例覆寫與 UnityEvent，以及仍受支援的舊序列化資料有遷移或相容路徑。
-
-### 單次計時的執行資料
-
-- **Timer 元件保留設定和 Inspector 事件接線。** 同一個元件每次 `Start()` 開始一輪新計時，沿用原有接線。每輪的時間、進度和等待狀態由該輪的執行資料管理。
-- **每輪執行資料可獨立清理。** 完成或取消時，解除該輪的執行參考和回呼。`Wait` 與延後執行的回呼綁定到建立時的那一輪。驗收時讓舊 `Wait` 在新一輪開始後再次輪詢，並讓完成事件立即呼叫 `Start()`，確認舊的輪詢、回呼或清理都碰不到新一輪，原有 Inspector 接線仍可使用。
-- **預留接 `Recycler` 的能力。** 單次執行資料有明確的初始化與清理流程，可以獨立借還。先以一般建立與清理驗證行為。等實際負載量到短命計時工作的配置或 GC 成本，再評估由 `Recycler` 管理這份執行資料。
+Timer 的使用案例只驗到計次與事件。`IResolver<int>` 的值輸出與 `IResolver<T>` 的多型抽換需由各自的使用案例驗證。
 
 ## 未來方向：IValuePort 綁定（breadcrumb，2026-06-13）
 
@@ -153,7 +134,7 @@ Timer 內建 repeat 與 loop 保留到仍受支援的消費端都完成遷移及
 > 原名 `CounterResolver`，實作時砍成 `Counter`。下方草稿與 Timer 動機保留供參，實際細節見上方「當前項目」。
 
 **動機（原）**：`Timer.cs` 內部有 repeater 邏輯（重複次數計數）。
-**⚠️ Timer 重構放棄由 Claude 做** — 使用者要自己拔（repeater 欄位有序列化資料需遷移，手動處理）。Counter 設計**不為 Timer 量身訂做**，純獨立物件。
+Counter 設計**不為 Timer 量身訂做**，純獨立物件。Timer 這一側的重構見 [Timer 重構計畫](../../Documentation/Timer_Refactor.md)。
 
 **位置（實際）**：`DotNet/Source/Resolvers/Counter.cs` + `Resolvers/IResolver.cs`（已建 `Resolvers/` 資料夾，解掉開放議題 #2）
 
@@ -172,11 +153,7 @@ public class CounterResolver : IResolver<int> {  // 實作時已改名 Counter
 }
 ```
 
-**Timer 重構步驟**（任務 2 才做，先記下）：
-1. Timer 內部找 repeater 相關欄位
-2. 替換成 `CounterResolver _repeatCounter`
-3. 既有 callsite 行為 100% 對齊
-4. 測試 / 既有 scene 驗證
+**Timer 重構步驟**：原草稿（在 Timer 內部換成 `CounterResolver`）已由 [Timer 重構計畫](../../Documentation/Timer_Refactor.md) 取代，改為 Timer 只做單次、由消費端接 Repeater。
 
 ### 任務 2：`RandomIntegerResolver`
 
@@ -275,7 +252,7 @@ public class ShuffleResolver : IResolver<int> {
    - 對 Repeater：✅ `current=0` + base 清 Result（已實作）
    - 對 Shuffle：重洗 vs 觸發下次取值時重洗 — 待實作時決
 
-4. ~~**Timer 重構時機**~~ — ✅ 已決：**Claude 不做**，使用者自己拔（序列化資料遷移）
+4. ~~**Timer 重構時機**~~ — 2026-06-12 定為使用者自行處理序列化資料；2026-12-27 使用者改為建立任務卡追蹤，見 [Timer 重構計畫](../../Documentation/Timer_Refactor.md)
 
 5. **`Operator`（affine scale*x+offset）** — 倒數/step 靠它組合 Repeater。組合序列化走 SO 資產引用，屬 SO 層、之後做。未啟動
 
@@ -297,7 +274,7 @@ public class ShuffleResolver : IResolver<int> {
 - [x] `Repeater : Resolver<int>` 實作（2026-06-12，取代廢棄的 Counter）
 - [x] `Resolvers/` 資料夾建立（2026-06-12）
 - [x] **SO 層開工（2026-06-12）**：`common/Runtime/Resolver/` — `ResolverObject<TData,TValue> : BehaviourObject<TData>, IResolver<TValue> where TData : Resolver<TValue>`（橋接 C# 事件→UnityEvent `_resolving`/`_resolved`，委派 TryResolve/Resolve）+ concrete `RepeaterObject`。`BehaviourObject`(SO) 加 `IsInitialized`/`LazyInitialize`/`virtual Initialize`。注意：必須**兩個泛型參數**（事件在 `Resolver<T>` 類別非介面 + Data 要 concrete 才能免 SerializeReference 序列化）
-- [~] Timer 重構 — 移出 Claude 範圍，使用者自行處理（序列化遷移）
+- [~] Timer 重構 — 2026-12-27 起由 [Timer 重構計畫](../../Documentation/Timer_Refactor.md) 與任務卡 `timer-refactor` 追蹤
 - [x] **Random backend 策略拍板（2026-06-13）：注入式 `IRandomSource`**（Core 不能引用 UnityEngine → 抽象 + System.Random 預設；Unity 端注入 UnityEngine.Random）
 - [x] **`RandomResolver : Resolver<int>` + backend 實作（2026-06-13）** — 見下方設計
 - [ ] `ShuffleResolver : Resolver<int>` 實作（會重用 `IRandomSource`）

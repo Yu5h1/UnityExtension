@@ -38,23 +38,9 @@ KFC 與 BonghuoVR 都以 `file:` 指向同一個 DOTweenExtension 來源。KFC �
 - **素材相容** 同時查驗 GUID、原 namespace／assembly、Prefab overrides、序列化欄位、UnityEvent 目標及 C# 呼叫。KFC 資產已出現舊 `DOTweenBehaviour` 組件名與舊 generic 型別名稱。保留 GUID 後，仍要觸發事件及執行卸載清理，證明原本的接線有效。以原版實測分辨現存失效與遷移回歸。
 - **生效語意** 先核對現行 `OnDisable` 的 `Rewind`／`DOTween.Pause(component)`、延遲及重入，以及 `UseUnscaledTime`、`updateType`、`isIndependentUpdate` 的實際優先順序。Motion 管理自己建立的 handle，舊入口的目標群組與整體清理由後端轉接層映射，並核對直接使用 DOTween 的 tween 是否受影響。
 
-## Timer 與 Repeater 的遷移前調查
+## Timer 與 Repeater
 
-先盤點 Timer 的消費端，再把使用 repeat 或 loop 的呼叫端依原有接線逐個改用 `Repeater`。這項工作保留在 Timer 的重構路線。Tween 首輪透過 `Timer.ISource` 取時間，基本 Tween 的單週期播放可單獨驗證。 [Timer 整合原案](../.agents/plans/AtomicComponents.md) · [Timer 實作](../../Core/Runtime/Source/Timer.cs)
-
-- **Inspector 接線**。Timer 完成後，`_Completed` 的 UnityEvent 呼叫所指定的 `RepeaterObject.Resolve()`。`RepeaterObject` 包裝 Core 的 `Repeater`，負責有限或無限次數。`_resolving` 每成功計次就觸發，可接下一次計時。`_resolved` 在最後一次成功計次時緊接著觸發，表示可用的重啟次數已用完。最後一輪真正跑完仍由 Timer 的完成事件判斷。現行 `RepeaterObject` 提供這兩個事件，舊 Timer 另有 `_FinalRepetition`。 [Repeater](../../../DotNet/Source/Resolvers/Repeater.cs) · [事件順序](../../../DotNet/Source/Resolvers/Resolver.cs) · [UnityEvent 橋接](../Packages/common/Runtime/Resolver/ResolverObject.cs)
-- **遷移驗收**。核對 `RepeatCount = 0`、`2`、`-1`、最後一次重複與整段完成的事件順序，以及再次啟動時的重置。舊 `RepeatCount = 2` 代表首次計時加兩次重啟，最後一次重啟前舊 Timer 先送出 `_FinalRepetition`，接著送出 `_Repeated`。序列開始時重置計數，獨立序列各保有自己的計數狀態。驗證最後一輪確實跑完，並核對原有 `_FinalRepetition`、`_Repeated`、`_Completed` 的消費端。
-
-2026-11-16 以工作區的 Unity 原始碼及 `W:/UnityProject` 下 12 個有 UPM manifest 的專案做靜態盤點，比對 C# 使用、腳本 GUID、序列化 `RepeatCount` 和 prefab override。以下是有明確重複設定的遷移案例。
-
-| 消費端 | 盤點結果 |
-| --- | --- |
-| MotionGen `Assets/Test/test.unity` | Timer 設定 `RepeatCount = 2`，有 `_Repeated`、`_FinalRepetition`、`_Completed` 三組事件，先用來核對有限重複及事件順序。 |
-| KFC `Assets/Scenes/A005.unity` | `TimerEventHandler` 裡的 Timer 每 5 秒無限重複，`_Repeated` 呼叫 `Caster.Cast()`。 |
-| Virtual-Chat-Partner | `vcp_AudioClient.unity` 有每 15 秒觸發 `TryPlay` 的無限 Timer。`testWebGL.unity` 內嵌無限重複的 `ThinkingTimer`，`SequentialChatRequestData` 也在 C# 設定它每秒重複，使用 `repeatCounter` 更新等待提示。驗證 Inspector 路徑及程式呼叫路徑。 |
-| BonghuoVR | 找到 12 筆 Timer 元件的直接 YAML 引用，其中 11 筆具有完整設定，`RepeatCount` 都是 0。有單次完成事件與讀取 `_Completed` 的 Editor 工具，供相容性回歸。 |
-
-共用程式的消費端另有 `RouteTracer`、`FadeSpriteRenderer`、`TimerEventHandler`、`UI_TextPerformance`、`UI_DialogBase`。KFC 的程式呼叫包括 `FX_SpriteRendererReceiver`、`LineDrawerEnhance`、`KFC_CameraController` 和 `RouteTracerEditor`。Virtual-Chat-Partner 另有眨眼、表情和請求流程，BonghuoVR 另有捕撈及其 Editor 接線工具。實作前用此盤點覆核載入後的 Prefab 實例、執行時配置與直接程式呼叫。
+Tween 首輪透過 `Timer.ISource` 取時間，基本 Tween 的單週期播放可單獨驗證。Timer 內建重複改接 `Repeater` 的工作在 Timer 的重構路線：消費端盤點、接線方式、改接與驗收條件見 [Timer 重構計畫](Timer_Refactor.md)。 [Timer 實作](../../Core/Runtime/Source/Timer.cs)
 
 **Yu5h1Lib 的使用方式**。場景與 prefab 用 ScriptableObject 設定及 UnityEvent 組合開始、完成等事件，調整接線由 Inspector 完成。執行期密集呼叫可從 C# 直接用 `Repeater.TryResolve()` 靜默計次，Tween 每幀取樣則留在 runner。兩種入口共用各自的核心邏輯。效能以同時運作數、每幀實際回呼量、CPU 時間與 GC 配置量評估。 [UnityEvent Inspector 接線](https://docs.unity3d.com/ja/current/Manual/unity-events.html)
 
