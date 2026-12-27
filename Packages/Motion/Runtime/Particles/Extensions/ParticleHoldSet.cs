@@ -81,22 +81,35 @@ namespace Yu5h1Lib
         }
 
         /// <summary>
-        ///   Uploads holder i's matrices at the start and end of this step.
+        ///   Uploads holder i's world-space matrices at the start and end of this step, converted
+        ///   to simulation space by subtracting <paramref name="simulationOrigin"/>.
         /// </summary>
-        public void SetHolders(Matrix4x4[] previous, Matrix4x4[] current, int count)
+        public void SetHolders(Matrix4x4[] previous, Matrix4x4[] current, int count, Vector3 simulationOrigin = default)
         {
             if (_holderData.Length < count)
                 _holderData = new GpuHolder[Mathf.NextPowerOfTwo(count)];
             for (int i = 0; i < count; i++)
+            {
+                Matrix4x4 previousSim = Translate(previous[i], -simulationOrigin);
+                Matrix4x4 currentSim = Translate(current[i], -simulationOrigin);
                 _holderData[i] = new GpuHolder
                 {
-                    previous = previous[i],
-                    current = current[i],
-                    previousInverse = previous[i].inverse
+                    previous = previousSim,
+                    current = currentSim,
+                    previousInverse = previousSim.inverse
                 };
+            }
             Ensure(ref _holders, count, Marshal.SizeOf<GpuHolder>());
             if (count > 0)
                 _holders.SetData(_holderData, 0, 0, count);
+        }
+
+        static Matrix4x4 Translate(Matrix4x4 matrix, Vector3 offset)
+        {
+            matrix.m03 += offset.x;
+            matrix.m13 += offset.y;
+            matrix.m23 += offset.z;
+            return matrix;
         }
 
         public void SetEntries(Entry[] entries, int count)

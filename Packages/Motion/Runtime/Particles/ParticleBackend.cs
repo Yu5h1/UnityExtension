@@ -36,6 +36,7 @@ namespace Yu5h1Lib
         public int group;
         public ParticleEntityRequest request;
         public Pose pose;
+        public Pose previousPose;
         public Matrix4x4 transformDelta;
         public Vector3 velocity;
         public bool parked;
@@ -52,6 +53,13 @@ namespace Yu5h1Lib
     internal interface IParticleBackend : IDisposable
     {
         void Apply(IReadOnlyList<ParticleWorldChange> changes);
+
+        /// <summary>
+        ///   Updates the world-space simulation origin of the buffers and shifts existing particle
+        ///   and rigid-group positions by <c>-delta</c> when <paramref name="delta"/> is non-zero
+        ///   (ParticleWorld WORLD-17).
+        /// </summary>
+        void Rebase(Vector3 origin, Vector3 delta);
 
         /// <summary>
         ///   Runs one step. <paramref name="extensions"/> is called after collision shapes in every

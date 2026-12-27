@@ -125,6 +125,11 @@ namespace Yu5h1Lib
         static readonly int RigidInstancesId = Shader.PropertyToID("_RigidInstances");
         static readonly int RigidRestCentreId = Shader.PropertyToID("_RigidRestCentre");
         static readonly int RigidHasLifecycleId = Shader.PropertyToID("_RigidHasLifecycle");
+        static readonly int RenderingLayerMaskId = Shader.PropertyToID("_ParticleRenderingLayerMask");
+        static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
+        static readonly int MetallicGlossMapId = Shader.PropertyToID("_MetallicGlossMap");
+        static readonly int AlphaClipId = Shader.PropertyToID("_AlphaClip");
+        static readonly int EnvironmentReflectionsId = Shader.PropertyToID("_EnvironmentReflections");
 
         const string ErrorShaderName = "Hidden/InternalErrorShader";
         const float BoundsRequestTimeout = 2f;
@@ -336,7 +341,7 @@ namespace Yu5h1Lib
                 ReportOnce($"material '{source.name}' has no working shader; the one it was authored against is missing");
                 return null;
             }
-            if (_runtimeMaterial == null || _runtimeSource != source)
+            if (_runtimeMaterial == null || _runtimeSource != source || _runtimeMaterial.shader != source.shader)
             {
                 DestroyRuntimeMaterial();
                 _runtimeMaterial = new Material(source)
@@ -346,15 +351,45 @@ namespace Yu5h1Lib
                     enableInstancing = true
                 };
                 _runtimeSource = source;
+                ApplyMaterialKeywords(_runtimeMaterial);
             }
 #if UNITY_EDITOR
             else
             {
                 _runtimeMaterial.CopyPropertiesFromMaterial(source);
                 _runtimeMaterial.enableInstancing = true;
+                ApplyMaterialKeywords(_runtimeMaterial);
             }
 #endif
             return _runtimeMaterial;
+        }
+
+        /// <summary>
+        ///   Enables or disables the four URP material feature keywords from the material's assigned
+        ///   textures and toggles, so materials work without a custom shader inspector.
+        /// </summary>
+        static void ApplyMaterialKeywords(Material material)
+        {
+            SetKeyword(material, "_NORMALMAP", HasTexture(material, BumpMapId));
+            SetKeyword(material, "_METALLICGLOSSMAP", HasTexture(material, MetallicGlossMapId));
+            SetKeyword(material, "_ALPHATEST_ON", material.HasProperty(AlphaClipId) && material.GetFloat(AlphaClipId) > 0.5f);
+            SetKeyword(
+                material,
+                "_ENVIRONMENTREFLECTIONS_OFF",
+                material.HasProperty(EnvironmentReflectionsId) && material.GetFloat(EnvironmentReflectionsId) < 0.5f);
+        }
+
+        static bool HasTexture(Material material, int propertyId) =>
+            material.HasProperty(propertyId) && material.GetTexture(propertyId) != null;
+
+        static void SetKeyword(Material material, string keyword, bool enabled)
+        {
+            if (material.IsKeywordEnabled(keyword) == enabled)
+                return;
+            if (enabled)
+                material.EnableKeyword(keyword);
+            else
+                material.DisableKeyword(keyword);
         }
 
         void Refresh(ParticleWorld world, PhysicsParticleAppearance appearance, DrawKind kind)
@@ -550,6 +585,7 @@ namespace Yu5h1Lib
             if (batch.buffer == null)
                 return false;
             _block.SetColor(ColorId, appearance.Color);
+            _block.SetInteger(RenderingLayerMaskId, unchecked((int)appearance.RenderingLayerMask.value));
             switch (kind)
             {
                 case DrawKind.Grid:

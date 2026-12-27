@@ -148,10 +148,11 @@ Shader "Yu5h1Lib/Particles/GridSurface"
                 else
                     tangentZ = GridPosition(start, idx + _GridColumns) - pos;
 
-                o.pos = UnityWorldToClipPos(float4(pos, 1.0));
                 o.normal = normalize(cross(tangentZ, tangentX));
                 o.uv = v.uv;
-                o.worldPos = pos;
+                float3 worldPos = pos + _SimulationOrigin;
+                o.pos = UnityWorldToClipPos(float4(worldPos, 1.0));
+                o.worldPos = worldPos;
                 return o;
             }
 
@@ -237,7 +238,7 @@ Shader "Yu5h1Lib/Particles/GridSurface"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
 
                 uint start = _EntityStarts[PARTICLE_INSTANCE_INDEX(v)];
-                v.vertex = float4(GridPosition(start, v.vertexID), 1.0);
+                v.vertex = float4(GridPosition(start, v.vertexID) + _SimulationOrigin, 1.0);
                 TRANSFER_SHADOW_CASTER_NORMALOFFSET(o)
                 o.uv = v.uv;
                 return o;

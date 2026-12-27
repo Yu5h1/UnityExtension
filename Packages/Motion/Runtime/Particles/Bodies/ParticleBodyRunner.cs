@@ -184,8 +184,8 @@ namespace Yu5h1Lib
             _time += context.StepTime;
             SyncFlags();
             UploadDirty();
-            UploadBounds();
-            UploadTargets();
+            UploadBounds(context.SimulationOrigin);
+            UploadTargets(context.SimulationOrigin);
         }
 
         public void Execute(ParticleExtensionContext context)
@@ -203,7 +203,7 @@ namespace Yu5h1Lib
             _shader.SetFloat("_Time", _time);
             _shader.SetFloat("_SubDeltaTime", context.Substep);
             _shader.SetVector("_UpAxis", gravity.sqrMagnitude > 1e-8f ? -gravity.normalized : Vector3.up);
-            _shader.SetVector("_SpawnCenter", transform.position);
+            _shader.SetVector("_SpawnCenter", transform.position - context.SimulationOrigin);
             _shader.SetVector("_SpawnAxisX", transform.right * half.x);
             _shader.SetVector("_SpawnAxisY", transform.up * half.y);
             _shader.SetVector("_SpawnAxisZ", transform.forward * half.z);
@@ -367,7 +367,7 @@ namespace Yu5h1Lib
         ///   that volume, each with one warning, because recycling would put a body straight back where
         ///   it is recycled again (ParticleExtensions EXT-14).
         /// </summary>
-        void UploadBounds()
+        void UploadBounds(Vector3 simulationOrigin)
         {
             _boundsData.Clear();
             IReadOnlyList<ParticleVolume> volumes = _emitter.BoundWorld != null ? _emitter.BoundWorld.Volumes : null;
@@ -392,7 +392,7 @@ namespace Yu5h1Lib
                             continue;
                         }
                         Quaternion rotation = volume.Rotation;
-                        Vector3 center = volume.Center;
+                        Vector3 center = volume.Center - simulationOrigin;
                         Vector3 extents = volume.HalfExtents;
                         Vector3 x = rotation * Vector3.right;
                         Vector3 y = rotation * Vector3.up;
@@ -456,7 +456,7 @@ namespace Yu5h1Lib
                 _emitter);
         }
 
-        void UploadTargets()
+        void UploadTargets(Vector3 simulationOrigin)
         {
             _targetData.Clear();
             IReadOnlyList<ParticleMotionTarget> targets = _emitter.BoundWorld != null ? _emitter.BoundWorld.MotionTargets : null;
@@ -465,7 +465,7 @@ namespace Yu5h1Lib
                     if (target != null)
                         _targetData.Add(new GpuTarget
                         {
-                            position = target.Position,
+                            position = target.Position - simulationOrigin,
                             mode = (float)target.Mode,
                             direction = target.Direction,
                             radius = Mathf.Max(0f, target.Radius)

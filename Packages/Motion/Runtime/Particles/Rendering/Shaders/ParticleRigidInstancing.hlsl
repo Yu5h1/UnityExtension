@@ -5,7 +5,7 @@
 // positions; _RigidRestCentre is the rest centre of its rigid group (ParticleEntity
 // .RigidGroupRestCentroid).
 //
-// Use from a shader: include UnityCG.cginc, then this file, and add
+// Use from a shader: include UnityCG.cginc or URP Core.hlsl, then this file, and add
 //     #pragma multi_compile_instancing
 //     #pragma instancing_options procedural:ParticleRigidInstancingSetup
 // The draw is Graphics.DrawMeshInstancedProcedural with a property block that PhysicsParticleRenderer
@@ -30,12 +30,17 @@ StructuredBuffer<float4> _Lifecycle;
 float3 _RigidRestCentre;
 uint _RigidHasLifecycle;
 
+#ifndef YU5H1LIB_PARTICLE_RENDERING_LAYER_MASK
+#define YU5H1LIB_PARTICLE_RENDERING_LAYER_MASK
+uint _ParticleRenderingLayerMask;
+#endif
+
 float4x4 ParticleRigidObjectToWorld(uint instanceIndex)
 {
     uint2 instance = _RigidInstances[instanceIndex];
     float4x4 pose = RigidGroupMatrix(instance.x, _RigidRestCentre);
     float visible = _RigidHasLifecycle != 0u ? saturate(1.0 - _Lifecycle[instance.y].z) : 1.0;
-    float3 center = _Groups[instance.x].massCenter.xyz;
+    float3 center = _Groups[instance.x].massCenter.xyz + _SimulationOrigin;
     float4x4 result = pose;
     result._m00_m10_m20 = pose._m00_m10_m20 * visible;
     result._m01_m11_m21 = pose._m01_m11_m21 * visible;
@@ -74,6 +79,11 @@ void ParticleRigidNormal_float(float3 normalOS, float instanceIndex, out float3 
 {
     float4x4 objectToWorld = ParticleRigidObjectToWorld((uint)instanceIndex);
     normalWS = normalize(mul((float3x3)objectToWorld, normalOS));
+}
+
+void ParticleRigidRenderingLayerMask_float(out float renderingLayerMask)
+{
+    renderingLayerMask = (float)_ParticleRenderingLayerMask;
 }
 
 #endif

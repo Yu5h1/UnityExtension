@@ -277,5 +277,72 @@ namespace Yu5h1Lib.Tests
             Assert.IsTrue(backend.disposed);
             Assert.IsFalse(ParticleWorld.ActiveWorlds.Contains(world));
         }
+
+        [Test]
+        public void SimulationOrigin_DefaultsToZero_AndConvertsBetweenWorldAndSimulation()
+        {
+            ParticleWorld world = _scope.World("World");
+
+            Assert.AreEqual(Vector3.zero, world.SimulationOrigin);
+            Vector3 origin = new Vector3(850f, 12f, -640f);
+            world.SetSimulationOrigin(origin);
+            Assert.AreEqual(origin, world.SimulationOrigin);
+
+            Vector3 worldPoint = new Vector3(853.5f, 10f, -638.25f);
+            Vector3 simPoint = world.ToSimulation(worldPoint);
+            Assert.That(Vector3.Distance(simPoint, new Vector3(3.5f, -2f, 1.75f)), Is.LessThan(1e-4f));
+            Assert.That(Vector3.Distance(world.ToWorld(simPoint), worldPoint), Is.LessThan(1e-4f));
+        }
+
+        [Test]
+        public void SetSimulationOrigin_AppliesImmediatelyWhenEmpty_AndDefersBeforeChangesWhenPopulated()
+        {
+            ParticleWorld world = _scope.World("World");
+            var backend = new RecordingBackend();
+            world.Backend = backend;
+            var deltas = new List<Vector3>();
+            world.OriginRebased += deltas.Add;
+
+            Vector3 first = new Vector3(100f, 0f, -50f);
+            world.SetSimulationOrigin(first);
+            Assert.AreEqual(first, world.SimulationOrigin);
+            Assert.AreEqual(1, deltas.Count);
+            Assert.AreEqual(first, deltas[0]);
+            Assert.AreEqual((first, Vector3.zero), backend.rebased.Single());
+
+            Assert.IsTrue(world.TryAllocate(ParticleTestScope.Request(2), out ParticleEntity entity, out string error), error);
+            Vector3 second = new Vector3(125f, -10f, -30f);
+            world.SetSimulationOrigin(second);
+            Assert.AreEqual(first, world.SimulationOrigin, "Origin change while entities are queued waits for the next step.");
+            Assert.AreEqual(1, deltas.Count);
+
+            backend.events.Clear();
+            entity.Teleport(new Pose(new Vector3(130f, 0f, -30f), Quaternion.identity));
+            world.Step(0.02f);
+
+            Assert.AreEqual(second, world.SimulationOrigin);
+            Assert.AreEqual(2, deltas.Count);
+            Assert.AreEqual(second - first, deltas[1]);
+            Assert.AreEqual((second, second - first), backend.rebased.Last());
+            CollectionAssert.AreEqual(
+                new[] { "rebase", "apply:Upload", "apply:Teleport", "step:2" },
+                backend.events);
+        }
+
+        [Test]
+        public void SetSimulationOrigin_RejectsNonFiniteVector()
+        {
+            ParticleWorld world = _scope.World("World");
+            Vector3 valid = new Vector3(10f, 20f, 30f);
+            world.SetSimulationOrigin(valid);
+
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("non-finite simulation origin"));
+            world.SetSimulationOrigin(new Vector3(float.NaN, 0f, 0f));
+            Assert.AreEqual(valid, world.SimulationOrigin);
+
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("non-finite simulation origin"));
+            world.SetSimulationOrigin(new Vector3(0f, float.PositiveInfinity, 0f));
+            Assert.AreEqual(valid, world.SimulationOrigin);
+        }
     }
 }

@@ -51,6 +51,13 @@ namespace Yu5h1Lib
         public static event Action ActiveWorldsChanged;
 
         /// <summary>
+        ///   Raised at the step boundary after <see cref="SimulationOrigin"/> shifts by a non-zero
+        ///   world-space delta (<c>newOrigin - oldOrigin</c>), so extensions holding simulation-space
+        ///   coordinates can shift them by <c>-delta</c> (ParticleWorld WORLD-17).
+        /// </summary>
+        public event Action<Vector3> OriginRebased;
+
+        /// <summary>
         ///   Creates the solver backend for a world when it is first enabled. Null uses the GPU
         ///   solver; a world whose backend cannot be created keeps its bookkeeping and simulates
         ///   nothing.
@@ -64,6 +71,9 @@ namespace Yu5h1Lib
         [Tooltip("Log registration and allocation. Off by default (ParticleWorld WORLD-02).")]
         [SerializeField]
         bool _verboseLogging;
+        [Tooltip("World-space point represented as (0, 0, 0) in the solver buffers (ParticleWorld WORLD-17).")]
+        [SerializeField]
+        Vector3 _simulationOrigin;
 
         readonly List<EntityRecord> _entities = new List<EntityRecord>();
         readonly Stack<int> _freeIds = new Stack<int>();
@@ -88,6 +98,10 @@ namespace Yu5h1Lib
         ParticleRangeAllocator _constraintSlots;
         ParticleRangeAllocator _rigidGroupSlots;
         string _lastSettingsError;
+        Vector3 _activeOrigin;
+        Vector3 _pendingOrigin;
+        bool _hasPendingOrigin;
+        bool _originInitialized;
         bool _destroyed;
 
         public static IReadOnlyList<ParticleWorld> ActiveWorlds => s_active;
@@ -99,6 +113,18 @@ namespace Yu5h1Lib
         {
             get => _verboseLogging;
             set => _verboseLogging = value;
+        }
+
+        /// <summary>
+        ///   World-space origin currently backing the solver buffers: GPU particle positions store
+        ///   <c>world - SimulationOrigin</c> (ParticleWorld WORLD-17). Setting it while entities
+        ///   exist queues an atomic buffer rebase for the start of the next step; setting it on an
+        ///   empty world applies immediately.
+        /// </summary>
+        public Vector3 SimulationOrigin
+        {
+            get => _originInitialized ? _activeOrigin : _simulationOrigin;
+            set => SetSimulationOrigin(value);
         }
 
         public bool IsDestroyed => _destroyed;
@@ -158,6 +184,9 @@ namespace Yu5h1Lib
                     return;
                 _backend?.Dispose();
                 _backend = value;
+                Vector3 origin = SimulationOrigin;
+                if (origin != Vector3.zero)
+                    _backend?.Rebase(origin, Vector3.zero);
             }
         }
         /// <summary>
@@ -208,10 +237,63 @@ namespace Yu5h1Lib
         void OnDestroy() => DestroyWorld();
         void FixedUpdate() => Step(Time.fixedDeltaTime);
 
+        void OnValidate()
+        {
+            if (s_active.Contains(this) && ParticleSolverSettings.IsFinite(_simulationOrigin))
+                SetSimulationOrigin(_simulationOrigin);
+        }
+
+        /// <summary>
+        ///   Sets the world-space simulation origin. Rejects non-finite vectors; applies immediately
+        ///   when no entities are allocated or pending, otherwise rebases the GPU buffers at the
+        ///   start of the next step before queued entity changes run (ParticleWorld WORLD-17).
+        /// </summary>
+        public void SetSimulationOrigin(Vector3 origin)
+        {
+            if (!ParticleSolverSettings.IsFinite(origin))
+            {
+                Debug.LogError($"ParticleWorld '{name}' rejected a non-finite simulation origin: {origin}.", this);
+                return;
+            }
+            _simulationOrigin = origin;
+            if (!_originInitialized || !s_active.Contains(this) || (UsedParticles == 0 && _pending.Count == 0))
+            {
+                Vector3 previous = _originInitialized ? _activeOrigin : origin;
+                _activeOrigin = origin;
+                _pendingOrigin = origin;
+                _hasPendingOrigin = false;
+                _originInitialized = true;
+                Backend?.Rebase(origin, Vector3.zero);
+                Vector3 immediateDelta = origin - previous;
+                if (immediateDelta != Vector3.zero && s_active.Contains(this))
+                    OriginRebased?.Invoke(immediateDelta);
+                return;
+            }
+            _pendingOrigin = origin;
+            _hasPendingOrigin = _pendingOrigin != _activeOrigin;
+        }
+
+        /// <summary>
+        ///   Converts a world-space position into the world's current simulation space.
+        /// </summary>
+        public Vector3 ToSimulation(Vector3 worldPosition) => worldPosition - SimulationOrigin;
+
+        /// <summary>
+        ///   Converts a simulation-space position back into world space.
+        /// </summary>
+        public Vector3 ToWorld(Vector3 simulationPosition) => simulationPosition + SimulationOrigin;
+
         internal void EnableWorld()
         {
             if (_destroyed || s_active.Contains(this))
                 return;
+            if (!_originInitialized)
+            {
+                _activeOrigin = ParticleSolverSettings.IsFinite(_simulationOrigin) ? _simulationOrigin : Vector3.zero;
+                _pendingOrigin = _activeOrigin;
+                _hasPendingOrigin = false;
+                _originInitialized = true;
+            }
             if (Backend == null)
                 Backend = (BackendFactory ?? GpuParticleBackend.TryCreate)(this);
             s_active.Add(this);
@@ -262,6 +344,17 @@ namespace Yu5h1Lib
             if (_destroyed || !(deltaTime > 0f) || float.IsInfinity(deltaTime))
                 return;
             StepCount++;
+            if (_hasPendingOrigin)
+            {
+                _hasPendingOrigin = false;
+                Vector3 delta = _pendingOrigin - _activeOrigin;
+                _activeOrigin = _pendingOrigin;
+                if (delta != Vector3.zero)
+                {
+                    Backend?.Rebase(_activeOrigin, delta);
+                    OriginRebased?.Invoke(delta);
+                }
+            }
             if (_pending.Count > 0)
             {
                 Backend?.Apply(_pending);
@@ -534,6 +627,7 @@ namespace Yu5h1Lib
             EntityRecord record = RecordOf(entity);
             Wake(entity.Id, record);
             ParticleWorldChange change = Enqueue(ParticleWorldChangeKind.Teleport, entity.Id, record);
+            change.previousPose = record.pose;
             change.transformDelta =
                 Matrix4x4.TRS(pose.position, pose.rotation, Vector3.one)
                 * Matrix4x4.TRS(record.pose.position, record.pose.rotation, Vector3.one).inverse;

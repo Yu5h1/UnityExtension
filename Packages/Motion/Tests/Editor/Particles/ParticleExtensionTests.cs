@@ -460,5 +460,312 @@ namespace Yu5h1Lib.Tests
                 matrices.Release();
             }
         }
+
+        [Test]
+        public void Check19_FarFromWorldOriginWithMatchingSimulationOrigin_MatchesOriginBaseline()
+        {
+            Vector3 farOffset = new Vector3(850f, 20f, -600f);
+
+            (Vector3[] positions, Vector3[] velocities) Simulate(Vector3 simulationOrigin, Vector3 worldOffset)
+            {
+                using (var localScope = new ParticleTestScope())
+                {
+                    ParticleWorld world = localScope.World("World");
+                    world.Settings.substeps = 20;
+                    world.Settings.gravity = new Vector3(0f, -9.81f, 0f);
+                    world.Settings.damping = 0.2f;
+                    world.Settings.groundY = worldOffset.y - 10f;
+                    world.SetSimulationOrigin(simulationOrigin);
+
+                    var cloth = localScope.Asset<ClothInteraction>();
+                    cloth.ParticleRadius = 0.02f;
+                    PhysicsParticle net = localScope.Driver("Net", localScope.Grid(4, 4, 0.12f), cloth, 1);
+                    net.World = world;
+                    net.transform.position = worldOffset + new Vector3(1.5f, 2f, -0.5f);
+                    net.EnableDriver();
+
+                    Assert.IsTrue(net.TryGetRestPosition(12, out Vector3 cornerA));
+                    Assert.IsTrue(net.TryGetRestPosition(15, out Vector3 cornerB));
+                    var holderA = new GameObject("HolderA");
+                    var holderB = new GameObject("HolderB");
+                    var anchorGo = new GameObject("Anchor");
+                    try
+                    {
+                        holderA.transform.position = cornerA;
+                        holderB.transform.position = cornerB;
+                        var anchor = anchorGo.AddComponent<ParticleAnchor>();
+                        anchor.enabled = false;
+                        anchor.Source = net;
+                        anchor.Bindings.Add(new ParticleAnchor.Binding
+                        {
+                            target = holderA.transform,
+                            points = { new ParticleAnchor.Point { index = 12 } }
+                        });
+                        anchor.Bindings.Add(new ParticleAnchor.Binding
+                        {
+                            target = holderB.transform,
+                            points = { new ParticleAnchor.Point { index = 15 } }
+                        });
+                        anchor.EnableHold();
+
+                        ParticleBoxCollider pusher = localScope.Collider<ParticleBoxCollider>("Pusher", world);
+                        pusher.transform.localScale = new Vector3(1.2f, 1.0f, 0.2f);
+                        Vector3 pusherStart = worldOffset + new Vector3(1.5f, 1.9f, -0.75f);
+                        pusher.transform.position = pusherStart;
+                        pusher.EnableCollider();
+
+                        for (int step = 1; step <= 30; step++)
+                        {
+                            holderA.transform.position = cornerA + new Vector3(0.005f * step, 0f, 0f);
+                            pusher.transform.position = pusherStart + new Vector3(0f, 0f, 0.012f * step);
+                            world.Step(Dt);
+                        }
+
+                        ParticleReadback readback = Read(world, net.Entities[0]);
+                        anchor.DestroyHold();
+                        return (readback.Positions, readback.Velocities);
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.DestroyImmediate(anchorGo);
+                        UnityEngine.Object.DestroyImmediate(holderA);
+                        UnityEngine.Object.DestroyImmediate(holderB);
+                    }
+                }
+            }
+
+            (Vector3[] baselinePositions, Vector3[] baselineVelocities) = Simulate(Vector3.zero, Vector3.zero);
+            (Vector3[] farPositions, Vector3[] farVelocities) = Simulate(farOffset, farOffset);
+            (Vector3[] unshiftedPositions, _) = Simulate(Vector3.zero, farOffset);
+
+            Assert.AreEqual(baselinePositions.Length, farPositions.Length);
+            float maxWithOrigin = 0f;
+            float maxWithoutOrigin = 0f;
+            for (int i = 0; i < baselinePositions.Length; i++)
+            {
+                Vector3 farRelative = farPositions[i] - farOffset;
+                Vector3 unshiftedRelative = unshiftedPositions[i] - farOffset;
+                maxWithOrigin = Mathf.Max(maxWithOrigin, Vector3.Distance(baselinePositions[i], farRelative));
+                maxWithoutOrigin = Mathf.Max(maxWithoutOrigin, Vector3.Distance(baselinePositions[i], unshiftedRelative));
+                AreClose(baselinePositions[i], farRelative, 5e-4f, $"far particle {i} relative position");
+                AreClose(baselineVelocities[i], farVelocities[i], 1e-2f, $"far particle {i} velocity");
+            }
+            Assert.That(maxWithoutOrigin, Is.GreaterThan(maxWithOrigin * 5f),
+                "Without SimulationOrigin, float32 cancellation at 850 m degrades accuracy.");
+        }
+
+        [Test]
+        public void Check19_MidSimulationRebase_PreservesWorldStateRigidPoseHoldsGroundMediaAndSleep()
+        {
+            var rigidShader = AssetDatabase.LoadAssetAtPath<ComputeShader>(RigidPath);
+            Assert.IsNotNull(rigidShader, RigidPath);
+
+            using (var kit = new ParticleBodyTestKit())
+            {
+                Vector3 initialOrigin = new Vector3(500f, 10f, -300f);
+                ParticleWorld world = kit.World(substeps: 4, gravity: new Vector3(0f, -9.81f, 0f));
+                world.Settings.groundY = 9.5f;
+                world.SetSimulationOrigin(initialOrigin);
+
+                var rebasedDeltas = new List<Vector3>();
+                world.OriginRebased += rebasedDeltas.Add;
+
+                PhysicsParticle net = Net(world, 3, 1, 0.15f, initialOrigin + new Vector3(1f, 2f, 0f));
+                Assert.IsTrue(net.TryGetRestPosition(0, out Vector3 anchorStart));
+                Assert.IsTrue(net.TryGetRestPosition(2, out Vector3 grabStart));
+
+                var holder = new GameObject("Holder").transform;
+                _cleanup.Add(holder.gameObject);
+                holder.position = anchorStart;
+                var anchor = Hold<ParticleAnchor>("Anchor");
+                anchor.Source = net;
+                anchor.Bindings.Add(new ParticleAnchor.Binding
+                {
+                    target = holder,
+                    points = { new ParticleAnchor.Point { index = 0 } }
+                });
+                anchor.EnableHold();
+
+                var grabber = Hold<ParticleGrabber>("Grabber");
+                grabber.Target = net;
+                grabber.Radius = 0.08f;
+                grabber.transform.position = grabStart;
+                grabber.EnableHold();
+
+                const float GroundRadius = 0.05f;
+                var groundRequest = new ParticleEntityRequest
+                {
+                    groupMode = ParticleGroupMode.NewGroup,
+                    pose = new Pose(new Vector3(502f, 9.5f + GroundRadius, -300f), Quaternion.identity)
+                };
+                groundRequest.particles.Add(new ParticleSpawn { position = Vector3.zero, invMass = 1f, radius = GroundRadius });
+                Assert.IsTrue(world.TryAllocate(groundRequest, out ParticleEntity onGround, out string error), error);
+
+                Vector3 sleeperPos = new Vector3(504f, 12f, -298f);
+                var sleeperRequest = new ParticleEntityRequest
+                {
+                    groupMode = ParticleGroupMode.NewGroup,
+                    pose = new Pose(sleeperPos, Quaternion.identity)
+                };
+                sleeperRequest.particles.Add(new ParticleSpawn { position = Vector3.zero, invMass = 1f, radius = GroundRadius });
+                Assert.IsTrue(world.TryAllocate(sleeperRequest, out ParticleEntity sleeper, out error), error);
+                sleeper.SetSleeping(true);
+
+                var rigidRequest = new ParticleEntityRequest
+                {
+                    groupMode = ParticleGroupMode.NewGroup,
+                    pose = new Pose(new Vector3(506f, 13f, -301f), Quaternion.Euler(15f, 25f, 5f))
+                };
+                Vector3[] corners =
+                {
+                    Vector3.zero,
+                    new Vector3(0.2f, 0f, 0f),
+                    new Vector3(0f, 0.12f, 0f),
+                    new Vector3(0f, 0f, 0.25f)
+                };
+                for (int i = 0; i < corners.Length; i++)
+                    rigidRequest.particles.Add(new ParticleSpawn
+                    {
+                        position = corners[i],
+                        velocity = Vector3.Cross(new Vector3(0f, 2.5f, 1f), corners[i]) + new Vector3(0.4f, 2f, 0f),
+                        invMass = 1f,
+                        radius = 0.01f
+                    });
+                rigidRequest.rigidGroups.Add(new[] { 0, 1, 2, 3 });
+                Assert.IsTrue(world.TryAllocate(rigidRequest, out ParticleEntity rigidEntity, out error), error);
+
+                var teleportRequest = new ParticleEntityRequest
+                {
+                    groupMode = ParticleGroupMode.NewGroup,
+                    pose = new Pose(new Vector3(508f, 12f, -300f), Quaternion.identity)
+                };
+                teleportRequest.particles.Add(new ParticleSpawn { position = Vector3.zero, invMass = 0f, radius = 0.02f });
+                teleportRequest.particles.Add(new ParticleSpawn { position = new Vector3(0.4f, 0f, 0f), invMass = 0f, radius = 0.02f });
+                Assert.IsTrue(world.TryAllocate(teleportRequest, out ParticleEntity teleportEntity, out error), error);
+
+                Vector3 roomPos = new Vector3(510f, 12f, -300f);
+                kit.Volume("Room", roomPos, new Vector3(4f, 4f, 4f), null, world, true, kit.Bounds(ParticleBoundsMode.Contain, 0f, 0f));
+                ParticleEmitter emitter = kit.Emitter(
+                    world,
+                    kit.Layout(ParticleBodyTopology.Single),
+                    kit.Interaction(1f, 0.02f),
+                    kit.Behaviour(),
+                    0,
+                    Vector3.one,
+                    enable: false);
+                emitter.transform.position = roomPos;
+                emitter.EnableEmitter();
+                ParticleEntity containedBody = kit.Spawn(emitter, ParticleBodyTestKit.At(roomPos + new Vector3(0.5f, 0f, 0f)))[0];
+
+                Vector3 flowPos = new Vector3(515f, 12f, -300f);
+                float flowVolume = 4f / 3f * Mathf.PI * GroundRadius * GroundRadius * GroundRadius;
+                world.Media.Add(new ParticleMedium
+                {
+                    center = flowPos,
+                    halfExtents = Vector3.one * 2f,
+                    density = 1f / flowVolume,
+                    flow = new Vector3(2f, 0f, 0f),
+                    dragCoefficient = 4f
+                });
+                var flowRequest = new ParticleEntityRequest
+                {
+                    groupMode = ParticleGroupMode.NewGroup,
+                    pose = new Pose(flowPos, Quaternion.identity)
+                };
+                flowRequest.particles.Add(new ParticleSpawn { position = Vector3.zero, invMass = 1f, radius = GroundRadius });
+                Assert.IsTrue(world.TryAllocate(flowRequest, out ParticleEntity inFlow, out error), error);
+
+                kit.Frame(world, emitter);
+                Assert.IsTrue(grabber.Grab());
+                Vector3 anchorStep = new Vector3(0.02f, 0f, 0f);
+                Vector3 grabStep = new Vector3(0f, 0f, 0.03f);
+                for (int step = 0; step < 5; step++)
+                {
+                    holder.position += anchorStep;
+                    grabber.transform.position += grabStep;
+                    kit.Frame(world, emitter);
+                }
+
+                Vector3 grabBeforeRebase = Read(world, net.Entities[0]).Positions[2];
+                Vector3 newOrigin = new Vector3(525f, -5f, -260f);
+                Vector3 expectedDelta = newOrigin - initialOrigin;
+                var rotatedPose = new Pose(new Vector3(509f, 13f, -299f), Quaternion.Euler(0f, 90f, 0f));
+
+                world.SetSimulationOrigin(newOrigin);
+                teleportEntity.Teleport(rotatedPose);
+                holder.position += anchorStep;
+                grabber.transform.position += grabStep;
+                kit.Frame(world, emitter);
+
+                Assert.AreEqual(newOrigin, world.SimulationOrigin);
+                CollectionAssert.AreEqual(new[] { expectedDelta }, rebasedDeltas);
+
+                Assert.IsTrue(sleeper.IsSleeping);
+                ParticleReadback sleeperRead = Read(world, sleeper);
+                AreClose(sleeperPos, sleeperRead.Positions[0], 1e-5f, "sleeper world position after rebase");
+                AreClose(Vector3.zero, sleeperRead.Velocities[0], 1e-5f, "sleeper velocity after rebase");
+
+                ParticleReadback netRead = Read(world, net.Entities[0]);
+                AreClose(holder.position, netRead.Positions[0], 2e-4f, "anchored particle world position after rebase");
+                AreClose(anchorStep / Dt, netRead.Velocities[0], 2e-2f, "anchored particle velocity has no rebase spike");
+                AreClose(grabBeforeRebase + grabStep, netRead.Positions[2], 2e-4f, "grabbed particle world position after rebase");
+                AreClose(grabStep / Dt, netRead.Velocities[2], 2e-2f, "grabbed particle velocity has no rebase spike");
+
+                ParticleReadback groundRead = Read(world, onGround);
+                Assert.That(groundRead.Positions[0].y, Is.InRange(9.5f + GroundRadius - 2e-3f, 9.5f + GroundRadius + 2e-2f),
+                    "Ground plane stayed at world Y = 9.5 after rebasing origin Y by -15.");
+
+                ParticleReadback teleportRead = Read(world, teleportEntity);
+                AreClose(rotatedPose.position, teleportRead.Positions[0], 1e-4f, "rotated teleport origin after rebase");
+                AreClose(rotatedPose.position + rotatedPose.rotation * new Vector3(0.4f, 0f, 0f), teleportRead.Positions[1], 1e-4f,
+                    "rotated teleport offset after rebase");
+
+                Vector4 life = ParticleBodyTestKit.Read<Vector4>(emitter.Lifecycle, 1)[0];
+                Assert.AreEqual(0f, life.x, "Contained body remained inside the world-space Contain bounds across rebase.");
+                Assert.That(Read(world, containedBody).Positions[0].x, Is.EqualTo(roomPos.x + 0.5f).Within(1e-4f));
+                Assert.That(Read(world, inFlow).Velocities[0].x, Is.GreaterThan(0.5f), "World-space medium region keeps pushing after rebase.");
+
+                Vector3[] simulatedRigid = Read(world, rigidEntity).Positions;
+                int count = corners.Length;
+                Vector3 centre = rigidEntity.RigidGroupRestCentroid(0);
+                var groups = new ComputeBuffer(count, sizeof(uint));
+                var rest = new ComputeBuffer(count, 16);
+                var centres = new ComputeBuffer(count, 16);
+                var points = new ComputeBuffer(count, 16);
+                var matrices = new ComputeBuffer(count, 16);
+                try
+                {
+                    groups.SetData(Enumerable.Repeat((uint)rigidEntity.RigidGroups.start, count).ToArray());
+                    rest.SetData(corners.Select(c => (Vector4)c).ToArray());
+                    centres.SetData(Enumerable.Repeat((Vector4)centre, count).ToArray());
+                    int kernel = rigidShader.FindKernel("PoseMembers");
+                    Assert.IsTrue(world.TryBind(rigidShader, kernel));
+                    rigidShader.SetBuffer(kernel, "_TestGroup", groups);
+                    rigidShader.SetBuffer(kernel, "_TestRest", rest);
+                    rigidShader.SetBuffer(kernel, "_TestCentre", centres);
+                    rigidShader.SetBuffer(kernel, "_TestPoint", points);
+                    rigidShader.SetBuffer(kernel, "_TestMatrix", matrices);
+                    rigidShader.SetInt("_TestCount", count);
+                    ParticleExtensionContext.Dispatch(rigidShader, kernel, count);
+                    Vector4[] posed = null, transformed = null;
+                    AsyncGPUReadback.Request(points, r => posed = r.GetData<Vector4>().ToArray());
+                    AsyncGPUReadback.Request(matrices, r => transformed = r.GetData<Vector4>().ToArray());
+                    AsyncGPUReadback.WaitAllRequests();
+                    for (int i = 0; i < count; i++)
+                    {
+                        AreClose(simulatedRigid[i], posed[i], 1e-4f, $"rebased RigidGroupPoint {i}");
+                        AreClose(simulatedRigid[i], transformed[i], 1e-4f, $"rebased RigidGroupMatrix {i}");
+                    }
+                }
+                finally
+                {
+                    groups.Release();
+                    rest.Release();
+                    centres.Release();
+                    points.Release();
+                    matrices.Release();
+                }
+            }
+        }
     }
 }

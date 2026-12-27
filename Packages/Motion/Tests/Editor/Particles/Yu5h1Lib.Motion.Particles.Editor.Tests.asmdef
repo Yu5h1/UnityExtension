@@ -1,8 +1,19 @@
 {
   "name": "Yu5h1Lib.Motion.Particles.Editor.Tests",
-  "references": ["Yu5h1Lib.Motion.Particles", "Yu5h1Lib.Motion.Particles.Editor"],
+  "references": [
+    "Yu5h1Lib.Motion.Particles",
+    "Yu5h1Lib.Motion.Particles.Editor",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner"
+  ],
   "includePlatforms": ["Editor"],
-  "optionalUnityReferences": ["TestAssemblies"],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll",
+    "Yu5h1Lib.Runtime.dll"
+  ],
   "autoReferenced": false,
   "defineConstraints": ["UNITY_INCLUDE_TESTS"]
 }

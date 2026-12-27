@@ -23,6 +23,8 @@
 #pragma kernel UpdateConstraintParameters
 #pragma kernel InsertSleepingCells
 #pragma kernel PushSleepingByShapes
+#pragma kernel RebaseParticles
+#pragma kernel RebaseRigidGroups
 
 #define THREADS 64
 #define FIXED_SCALE 100000.0
@@ -99,6 +101,8 @@ uint _RangeCount;
 float4x4 _RangeTransform;
 float4 _RangeRotation;
 float3 _RangeVelocity;
+uint _RebaseCount;
+float3 _RebaseDelta;
 
 void Accumulate(uint index, float3 delta, float weight)
 {
@@ -615,4 +619,24 @@ void PushSleepingByShapes(uint3 id : SV_DispatchThreadID)
         return;
     uint ignoredPush;
     InterlockedMax(_SleepPush[i], (uint)round(deepest * PARTICLE_PUSH_SCALE), ignoredPush);
+}
+
+[numthreads(THREADS, 1, 1)]
+void RebaseParticles(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _RebaseCount)
+        return;
+    uint i = id.x;
+    float4 position = _Position[i];
+    _Position[i] = float4(position.xyz - _RebaseDelta, position.w);
+    _Previous[i] = float4(_Previous[i].xyz - _RebaseDelta, 0.0);
+}
+
+[numthreads(THREADS, 1, 1)]
+void RebaseRigidGroups(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _RebaseCount)
+        return;
+    uint g = id.x;
+    _Groups[g].massCenter = float4(_Groups[g].massCenter.xyz - _RebaseDelta, 0.0);
 }

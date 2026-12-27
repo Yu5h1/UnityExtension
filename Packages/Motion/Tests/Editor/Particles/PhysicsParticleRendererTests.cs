@@ -33,9 +33,11 @@ namespace Yu5h1Lib.Tests
     }
 
     /// <summary>
-    ///   Platform checks PREND-CHECK-01 to 06 of ParticleRendering 1.0.0: the renderer component,
-    ///   the stereo declarations of the shaders, and pixel samples of the grid surface, chain strip,
-    ///   articulated mesh and rigid fragments rendered by a temporary camera.
+    ///   Platform checks PREND-CHECK-01 to 06 of ParticleRendering 1.2.0: the renderer component,
+    ///   rendering layer defaults and material keyword syncing, the stereo and URP lighting keyword
+    ///   declarations of the shaders, URP main/additional lights with ShadeStrength and Light Layers
+    ///   filtering, non-zero SimulationOrigin world restoration, and pixel samples of the grid
+    ///   surface, chain strip, articulated mesh and rigid fragments rendered by a temporary camera.
     /// </summary>
     public sealed class PhysicsParticleRendererTests
     {
@@ -657,6 +659,9 @@ namespace Yu5h1Lib.Tests
 
             using (var rig = new ParticleRenderRig(new Vector3(1f, 2f, 0f), Quaternion.identity, 0.25f))
             {
+                rig.IsolateLights();
+                rig.SetFlatAmbient(new Color(0.05f, 0.05f, 0.05f));
+                rig.AddLight(LightType.Directional, Vector3.zero, Quaternion.LookRotation(new Vector3(0f, -0.85f, 0.5f)), Color.white, 1f);
                 renderer.Draw(rig.Camera);
                 rig.Render();
 
@@ -1011,6 +1016,312 @@ namespace Yu5h1Lib.Tests
             messages.Clear();
             articulated.Validate(grid, cloth, messages);
             Assert.IsTrue(messages.Any(m => m.text.Contains("chain or body layout")));
+        }
+
+        [Test]
+        public void Check01_RenderingLayerMaskDefaultsToDefaultLayer_AndMaterialKeywordsSync()
+        {
+            Assert.AreEqual(1u, _scope.Asset<GridSurfaceAppearance>().RenderingLayerMask.value);
+            Assert.AreEqual(1u, _scope.Asset<ChainStripAppearance>().RenderingLayerMask.value);
+            Assert.AreEqual(1u, _scope.Asset<ArticulatedMeshAppearance>().RenderingLayerMask.value);
+            Assert.AreEqual(1u, _scope.Asset<ParticleHullAppearance>().RenderingLayerMask.value);
+            Assert.AreEqual(1u, _scope.Asset<AuthoredMeshAppearance>().RenderingLayerMask.value);
+
+            ParticleWorld world = World();
+            ArticulatedMeshAppearance appearance = Appearance<ArticulatedMeshAppearance>(ArticulatedShader, Color.white);
+            Mesh mesh = Box(new Vector3(0.2f, 0.2f, 1f));
+            _objects.Add(mesh);
+            appearance.Mesh = mesh;
+            TestBodySource source = FishSource(world, appearance, Vector3.zero, out _);
+            world.Step(Dt);
+            var renderer = source.gameObject.AddComponent<PhysicsParticleRenderer>();
+            renderer.BoundsInterval = 1000f;
+
+            Assert.IsTrue(renderer.Draw(null));
+            Material runtime = renderer.RuntimeMaterial;
+            Assert.IsNotNull(runtime);
+            Assert.IsFalse(runtime.IsKeywordEnabled("_NORMALMAP"));
+            Assert.IsFalse(runtime.IsKeywordEnabled("_METALLICGLOSSMAP"));
+            Assert.IsFalse(runtime.IsKeywordEnabled("_ALPHATEST_ON"));
+            Assert.IsFalse(runtime.IsKeywordEnabled("_ENVIRONMENTREFLECTIONS_OFF"));
+
+            var texture = new Texture2D(2, 2);
+            _objects.Add(texture);
+            appearance.Material.SetTexture("_BumpMap", texture);
+            appearance.Material.SetTexture("_MetallicGlossMap", texture);
+            appearance.Material.SetFloat("_AlphaClip", 1f);
+            appearance.Material.SetFloat("_EnvironmentReflections", 0f);
+            renderer.Draw(null);
+            Assert.AreSame(runtime, renderer.RuntimeMaterial);
+            Assert.IsTrue(runtime.IsKeywordEnabled("_NORMALMAP"));
+            Assert.IsTrue(runtime.IsKeywordEnabled("_METALLICGLOSSMAP"));
+            Assert.IsTrue(runtime.IsKeywordEnabled("_ALPHATEST_ON"));
+            Assert.IsTrue(runtime.IsKeywordEnabled("_ENVIRONMENTREFLECTIONS_OFF"));
+
+            appearance.Material.SetTexture("_BumpMap", null);
+            appearance.Material.SetFloat("_AlphaClip", 0f);
+            renderer.Draw(null);
+            Assert.IsFalse(runtime.IsKeywordEnabled("_NORMALMAP"));
+            Assert.IsFalse(runtime.IsKeywordEnabled("_ALPHATEST_ON"));
+
+            Shader rigidShader = Shader.Find(RigidShader);
+            Assert.IsNotNull(rigidShader);
+            appearance.Material.shader = rigidShader;
+            renderer.Draw(null);
+            Assert.AreNotSame(runtime, renderer.RuntimeMaterial);
+            Assert.AreSame(rigidShader, renderer.RuntimeMaterial.shader);
+        }
+
+        [TestCase(ArticulatedShader, "_NORMALMAP")]
+        [TestCase(ArticulatedShader, "_METALLICGLOSSMAP")]
+        [TestCase(ArticulatedShader, "_ALPHATEST_ON")]
+        [TestCase(ArticulatedShader, "_ENVIRONMENTREFLECTIONS_OFF")]
+        [TestCase(ArticulatedShader, "_ADDITIONAL_LIGHTS")]
+        [TestCase(ArticulatedShader, "_CLUSTER_LIGHT_LOOP")]
+        [TestCase(ArticulatedShader, "_LIGHT_LAYERS")]
+        [TestCase(RigidShader, "_NORMALMAP")]
+        [TestCase(RigidShader, "_METALLICGLOSSMAP")]
+        [TestCase(RigidShader, "_ALPHATEST_ON")]
+        [TestCase(RigidShader, "_ENVIRONMENTREFLECTIONS_OFF")]
+        [TestCase(RigidShader, "_ADDITIONAL_LIGHTS")]
+        [TestCase(RigidShader, "_CLUSTER_LIGHT_LOOP")]
+        [TestCase(RigidShader, "_LIGHT_LAYERS")]
+        public void Check02_LitShadersCompileWithUrpFeatureAndLightKeywords(string shaderName, string keyword)
+        {
+            Shader shader = Shader.Find(shaderName);
+            Assert.IsNotNull(shader, shaderName);
+            bool previous = ShaderUtil.allowAsyncCompilation;
+            ShaderUtil.allowAsyncCompilation = false;
+            var material = new Material(shader);
+            _objects.Add(material);
+            try
+            {
+                material.enableInstancing = true;
+                Assert.IsTrue(shader.keywordSpace.keywords.Any(k => k.name == keyword), $"{shaderName} has no {keyword} variant.");
+                material.EnableKeyword(keyword);
+                for (int pass = 0; pass < material.passCount; pass++)
+                    material.SetPass(pass);
+                ShaderMessage[] messages = ShaderUtil.GetShaderMessages(shader);
+                string[] errors = messages
+                    .Where(m => m.severity == ShaderCompilerMessageSeverity.Error)
+                    .Select(m => $"{m.file}({m.line}): {m.message}")
+                    .ToArray();
+                Assert.IsEmpty(errors, string.Join("\n", errors));
+                Assert.IsFalse(ShaderUtil.ShaderHasError(shader), $"{shaderName} reports a compile error with {keyword}.");
+            }
+            finally
+            {
+                ShaderUtil.allowAsyncCompilation = previous;
+            }
+        }
+
+        [Test]
+        public void Check05_ArticulatedMeshRespondsToUrpMainLightShadeStrengthAndPointLight()
+        {
+            ParticleWorld world = World();
+            ArticulatedMeshAppearance appearance = Appearance<ArticulatedMeshAppearance>(ArticulatedShader, Color.red);
+            Mesh mesh = Box(new Vector3(0.2f, 0.2f, 2f));
+            _objects.Add(mesh);
+            appearance.Mesh = mesh;
+            appearance.ForwardAxis = Vector3.forward;
+            appearance.Material.SetFloat("_Metallic", 0f);
+            appearance.Material.SetFloat("_Smoothness", 0f);
+            appearance.Material.SetFloat("_SpecularStrength", 0f);
+            appearance.Material.SetFloat("_EnvironmentReflections", 0f);
+            appearance.Material.SetFloat("_ShadeStrength", 1f);
+            Vector3 position = new Vector3(1f, 2f, 3f);
+            TestBodySource source = FishSource(world, appearance, position, out _);
+            world.Step(Dt);
+            var renderer = source.gameObject.AddComponent<PhysicsParticleRenderer>();
+            renderer.BoundsInterval = 1000f;
+
+            using (var rig = new ParticleRenderRig(new Vector3(1f, 2f, 0f), Quaternion.identity, 0.25f))
+            {
+                rig.IsolateLights();
+                rig.SetFlatAmbient(Color.black);
+
+                Light backLight = rig.AddLight(LightType.Directional, Vector3.zero, Quaternion.LookRotation(Vector3.back), Color.white, 1.2f);
+                renderer.Draw(rig.Camera);
+                rig.Render();
+                Assert.IsTrue(rig.IsDrawn(position));
+                Color shadedBack = rig.Sample(position);
+                Assert.That(shadedBack.r, Is.LessThan(0.05f), "ShadeStrength 1 leaves the face turned away from the directional light dark.");
+
+                appearance.Material.SetFloat("_ShadeStrength", 0f);
+                renderer.Draw(rig.Camera);
+                rig.Render();
+                Color unshadedBack = rig.Sample(position);
+                Assert.That(unshadedBack.r, Is.GreaterThan(0.4f), "ShadeStrength 0 lights the back-facing side evenly.");
+
+                appearance.Material.SetFloat("_ShadeStrength", 1f);
+                backLight.enabled = false;
+                Light pointLight = rig.AddLight(LightType.Point, new Vector3(1f, 2f, 2f), Quaternion.identity, Color.white, 3f, 10f);
+                renderer.Draw(rig.Camera);
+                rig.Render();
+                Color pointLit = rig.Sample(position);
+                Assert.That(pointLit.r, Is.GreaterThan(0.35f), "An additional URP point light illuminates the body without a directional light.");
+
+                pointLight.enabled = false;
+                renderer.Draw(rig.Camera);
+                rig.Render();
+                Assert.That(rig.Sample(position).r, Is.LessThan(0.05f));
+            }
+        }
+
+        [Test]
+        public void Check05_And_Check06_UrpLightLayersFilterArticulatedAndRigidDraws()
+        {
+            const uint LayerA = 1u << 1;
+            const uint LayerB = 1u << 2;
+
+            ParticleWorld world = World();
+            ArticulatedMeshAppearance fishAppearance = Appearance<ArticulatedMeshAppearance>(ArticulatedShader, Color.red);
+            Mesh fishMesh = Box(new Vector3(0.2f, 0.2f, 2f));
+            _objects.Add(fishMesh);
+            fishAppearance.Mesh = fishMesh;
+            fishAppearance.ForwardAxis = Vector3.forward;
+            fishAppearance.RenderingLayerMask = LayerB;
+            fishAppearance.Material.SetFloat("_EnvironmentReflections", 0f);
+            fishAppearance.Material.SetFloat("_SpecularStrength", 0f);
+
+            ParticleHullAppearance rigidAppearance = Appearance<ParticleHullAppearance>(RigidShader, Color.green);
+            rigidAppearance.RenderingLayerMask = LayerB;
+            rigidAppearance.Material.SetFloat("_EnvironmentReflections", 0f);
+            rigidAppearance.Material.SetFloat("_SpecularStrength", 0f);
+
+            Vector3 fishPos = new Vector3(-0.35f, 0f, 3f);
+            Vector3 rigidPos = new Vector3(0.35f, 0f, 3f);
+            TestBodySource fish = FishSource(world, fishAppearance, fishPos, out _);
+            TestBodySource rigid = FragmentSource(world, rigidAppearance, new Pose(rigidPos, Quaternion.identity), Vector3.zero, out _);
+            world.Step(Dt);
+            var fishRenderer = fish.gameObject.AddComponent<PhysicsParticleRenderer>();
+            var rigidRenderer = rigid.gameObject.AddComponent<PhysicsParticleRenderer>();
+            fishRenderer.BoundsInterval = 1000f;
+            rigidRenderer.BoundsInterval = 1000f;
+
+            using (var rig = new ParticleRenderRig(Vector3.zero, Quaternion.identity, 0.8f, useRenderingLayers: true))
+            {
+                rig.IsolateLights();
+                rig.SetFlatAmbient(Color.black);
+
+                Light main = rig.AddLight(LightType.Directional, Vector3.zero, Quaternion.identity, Color.white, 1.2f, renderingLayers: LayerA);
+                fishRenderer.Draw(rig.Camera);
+                rigidRenderer.Draw(rig.Camera);
+                rig.Render();
+                Assert.IsTrue(rig.IsDrawn(fishPos));
+                Assert.IsTrue(rig.IsDrawn(rigidPos));
+                Assert.That(rig.Sample(fishPos).r, Is.LessThan(0.05f), "Non-matching main light layer leaves articulated mesh unlit.");
+                Assert.That(rig.Sample(rigidPos).g, Is.LessThan(0.05f), "Non-matching main light layer leaves rigid mesh unlit.");
+
+                UnityEngine.Rendering.Universal.LightExtensions.GetUniversalAdditionalLightData(main).renderingLayers = LayerB;
+                fishRenderer.Draw(rig.Camera);
+                rigidRenderer.Draw(rig.Camera);
+                rig.Render();
+                Assert.That(rig.Sample(fishPos).r, Is.GreaterThan(0.35f), "Matching main light layer illuminates articulated mesh.");
+                Assert.That(rig.Sample(rigidPos).g, Is.GreaterThan(0.35f), "Matching main light layer illuminates rigid mesh.");
+
+                main.enabled = false;
+                Light point = rig.AddLight(LightType.Point, new Vector3(0f, 0f, 1.8f), Quaternion.identity, Color.white, 4f, 10f, LayerA);
+                fishRenderer.Draw(rig.Camera);
+                rigidRenderer.Draw(rig.Camera);
+                rig.Render();
+                Assert.That(rig.Sample(fishPos).r, Is.LessThan(0.05f), "Non-matching point light layer leaves articulated mesh unlit.");
+                Assert.That(rig.Sample(rigidPos).g, Is.LessThan(0.05f), "Non-matching point light layer leaves rigid mesh unlit.");
+
+                UnityEngine.Rendering.Universal.LightExtensions.GetUniversalAdditionalLightData(point).renderingLayers = LayerB;
+                fishRenderer.Draw(rig.Camera);
+                rigidRenderer.Draw(rig.Camera);
+                rig.Render();
+                Assert.That(rig.Sample(fishPos).r, Is.GreaterThan(0.35f), "Matching point light layer illuminates articulated mesh.");
+                Assert.That(rig.Sample(rigidPos).g, Is.GreaterThan(0.35f), "Matching point light layer illuminates rigid mesh.");
+            }
+        }
+
+        [Test]
+        public void Check01_To_06_NonZeroSimulationOriginDrawsAllFourKindsAtWorldCoordinates_AndFollowsRebasedBounds()
+        {
+            Vector3 initialOrigin = new Vector3(850f, 10f, -600f);
+            ParticleWorld world = World();
+            world.SetSimulationOrigin(initialOrigin);
+
+            Vector3 anchor = initialOrigin + new Vector3(2f, 1f, 0f);
+            Vector3 netPos = anchor + new Vector3(-1.2f, 0f, 0f);
+            Vector3 hosePos = anchor + new Vector3(-0.35f, 0.5f, 0f);
+            Vector3 fishPos = anchor + new Vector3(0.35f, 0f, 0f);
+            Vector3 rigidPos = anchor + new Vector3(1.1f, 0f, 0f);
+
+            GridSurfaceAppearance gridAppearance = Appearance<GridSurfaceAppearance>(GridShader, Color.red);
+            gridAppearance.UseNet = false;
+            PhysicsParticle net = Net(world, gridAppearance, 3, 3, 0.25f, netPos);
+
+            ChainStripAppearance chainAppearance = Appearance<ChainStripAppearance>(ChainShader, Color.yellow);
+            chainAppearance.Width = 0.08f;
+            PhysicsParticle hose = Hose(world, chainAppearance, 3, 0.4f);
+            hose.DisableDriver();
+            hose.transform.position = hosePos;
+            hose.EnableDriver();
+
+            ArticulatedMeshAppearance fishAppearance = Appearance<ArticulatedMeshAppearance>(ArticulatedShader, Color.red);
+            Mesh fishMesh = Box(new Vector3(0.2f, 0.2f, 2f));
+            _objects.Add(fishMesh);
+            fishAppearance.Mesh = fishMesh;
+            fishAppearance.ForwardAxis = Vector3.forward;
+            TestBodySource fish = FishSource(world, fishAppearance, fishPos, out _);
+
+            ParticleHullAppearance rigidAppearance = Appearance<ParticleHullAppearance>(RigidShader, Color.green);
+            TestBodySource rigid = FragmentSource(world, rigidAppearance, new Pose(rigidPos, Quaternion.identity), Vector3.zero, out _);
+
+            world.Step(Dt);
+            var netRenderer = net.GetComponent<PhysicsParticleRenderer>();
+            var hoseRenderer = hose.GetComponent<PhysicsParticleRenderer>();
+            var fishRenderer = fish.gameObject.AddComponent<PhysicsParticleRenderer>();
+            var rigidRenderer = rigid.gameObject.AddComponent<PhysicsParticleRenderer>();
+            netRenderer.BoundsInterval = 0f;
+            hoseRenderer.BoundsInterval = 0f;
+            fishRenderer.BoundsInterval = 0f;
+            rigidRenderer.BoundsInterval = 0f;
+
+            Vector3 hoseMiddle = hosePos + new Vector3(0f, -0.4f, 0f);
+
+            using (var rig = new ParticleRenderRig(anchor + new Vector3(0f, 0f, -3f), Quaternion.identity, 2f))
+            {
+                rig.AddLight(LightType.Directional, Vector3.zero, Quaternion.identity, Color.white, 1.2f);
+                netRenderer.Draw(rig.Camera);
+                hoseRenderer.Draw(rig.Camera);
+                fishRenderer.Draw(rig.Camera);
+                rigidRenderer.Draw(rig.Camera);
+                rig.Render();
+
+                Assert.IsTrue(rig.IsDrawn(netPos), "GridSurface drawn at world position.");
+                Assert.IsTrue(rig.IsDrawn(hoseMiddle), "ChainStrip drawn at world position.");
+                Assert.IsTrue(rig.IsDrawn(fishPos), "ArticulatedMesh drawn at world position.");
+                Assert.IsTrue(rig.IsDrawn(rigidPos), "RigidMesh drawn at world position.");
+
+                AsyncGPUReadback.WaitAllRequests();
+                Assert.IsTrue(netRenderer.BoundsFollowReadback);
+                Assert.IsTrue(netRenderer.DrawBounds.Contains(netPos));
+                Assert.IsTrue(rigidRenderer.DrawBounds.Contains(rigidPos));
+
+                world.SetSimulationOrigin(initialOrigin + new Vector3(30f, -15f, 25f));
+                world.Step(Dt);
+                netRenderer.Draw(rig.Camera);
+                hoseRenderer.Draw(rig.Camera);
+                fishRenderer.Draw(rig.Camera);
+                rigidRenderer.Draw(rig.Camera);
+                AsyncGPUReadback.WaitAllRequests();
+                netRenderer.Draw(rig.Camera);
+                hoseRenderer.Draw(rig.Camera);
+                fishRenderer.Draw(rig.Camera);
+                rigidRenderer.Draw(rig.Camera);
+                rig.Render();
+
+                Assert.IsTrue(netRenderer.DrawBounds.Contains(netPos), "Rebased readback bounds stay in world space.");
+                Assert.IsTrue(rigidRenderer.DrawBounds.Contains(rigidPos), "Rebased rigid bounds stay in world space.");
+                Assert.IsTrue(rig.IsDrawn(netPos), "GridSurface stays at world position after rebase.");
+                Assert.IsTrue(rig.IsDrawn(hoseMiddle), "ChainStrip stays at world position after rebase.");
+                Assert.IsTrue(rig.IsDrawn(fishPos), "ArticulatedMesh stays at world position after rebase.");
+                Assert.IsTrue(rig.IsDrawn(rigidPos), "RigidMesh stays at world position after rebase.");
+            }
         }
 
         static int CountOccurrences(string text, string token)

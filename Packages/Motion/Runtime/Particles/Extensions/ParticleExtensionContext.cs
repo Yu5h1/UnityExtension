@@ -52,6 +52,12 @@ namespace Yu5h1Lib
         public Vector3 Gravity { get; internal set; }
 
         /// <summary>
+        ///   The world's active simulation origin in world space for the current step
+        ///   (ParticleWorld WORLD-17).
+        /// </summary>
+        public Vector3 SimulationOrigin => World != null ? World.SimulationOrigin : Vector3.zero;
+
+        /// <summary>
         ///   Fraction of the step at the start of the current substep, s / n.
         /// </summary>
         public float FractionStart => SubstepCount > 0 ? (float)SubstepIndex / SubstepCount : 0f;

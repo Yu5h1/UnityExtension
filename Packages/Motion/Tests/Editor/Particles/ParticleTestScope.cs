@@ -108,19 +108,31 @@ namespace Yu5h1Lib.Tests
     {
         public readonly List<ParticleWorldChangeKind> applied = new List<ParticleWorldChangeKind>();
         public readonly List<int> steppedActiveCounts = new List<int>();
+        public readonly List<(Vector3 origin, Vector3 delta)> rebased = new List<(Vector3 origin, Vector3 delta)>();
+        public readonly List<string> events = new List<string>();
         public int colliderCountAtLastStep;
         public bool disposed;
 
         public void Apply(IReadOnlyList<ParticleWorldChange> changes)
         {
             foreach (ParticleWorldChange change in changes)
+            {
                 applied.Add(change.kind);
+                events.Add($"apply:{change.kind}");
+            }
+        }
+
+        public void Rebase(Vector3 origin, Vector3 delta)
+        {
+            rebased.Add((origin, delta));
+            events.Add("rebase");
         }
 
         public void Step(float deltaTime, ParticleSolverSettings settings, IReadOnlyList<ParticleColliderState> colliders, IReadOnlyList<ParticleMedium> media, int activeParticleCount, ParticleExtensionRunner extensions)
         {
             steppedActiveCounts.Add(activeParticleCount);
             colliderCountAtLastStep = colliders.Count;
+            events.Add($"step:{activeParticleCount}");
         }
 
         public void RequestPositions(RangeInt particles, Action<Vector4[]> onComplete) => onComplete?.Invoke(null);

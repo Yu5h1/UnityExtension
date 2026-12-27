@@ -33,6 +33,7 @@ namespace Yu5h1Lib
         static readonly int MediaId = Shader.PropertyToID("_Media");
         static readonly int MediumCountId = Shader.PropertyToID("_MediumCount");
         static readonly int SleepPushId = Shader.PropertyToID("_SleepPush");
+        static readonly int SimulationOriginId = Shader.PropertyToID("_SimulationOrigin");
 
         [StructLayout(LayoutKind.Sequential)]
         struct GpuMeta
@@ -114,7 +115,8 @@ namespace Yu5h1Lib
         {
             "Predict", "ClearAccumulators", "SolveDistance", "SolveContacts", "ApplyAccumulated",
             "CollideShapes", "MatchRigidGroups", "UpdateVelocities", "ClearCells", "InsertCells",
-            "ApplyMedia", "TransformRange", "TransformGroups", "UpdateConstraintParameters", "InsertSleepingCells", "PushSleepingByShapes"
+            "ApplyMedia", "TransformRange", "TransformGroups", "UpdateConstraintParameters",
+            "InsertSleepingCells", "PushSleepingByShapes", "RebaseParticles", "RebaseRigidGroups"
         };
 
         readonly ComputeShader _shader;
@@ -144,12 +146,15 @@ namespace Yu5h1Lib
         readonly ComputeBuffer _cellHead;
         readonly ComputeBuffer _cellNext;
         readonly ComputeBuffer _particleCell;
+        readonly int _particleCapacity;
+        readonly int _rigidGroupCapacity;
         readonly int _cellCount;
         ComputeBuffer _colliders;
         ComputeBuffer _media;
         ComputeBuffer _constraintStaging;
         GpuCollider[] _colliderData = Array.Empty<GpuCollider>();
         GpuMedium[] _mediumData = Array.Empty<GpuMedium>();
+        Vector3 _origin;
         float _maxRadius;
         bool _listsDirty;
         bool _disposed;
@@ -171,10 +176,10 @@ namespace Yu5h1Lib
                 Debug.LogError($"ParticleWorld '{world.name}': compute shader Resources/{ShaderName} is missing.", world);
                 return null;
             }
-            return new GpuParticleBackend(shader, world.Capacity);
+            return new GpuParticleBackend(shader, world.Capacity, world.SimulationOrigin);
         }
 
-        GpuParticleBackend(ComputeShader shader, ParticleWorldCapacity capacity)
+        GpuParticleBackend(ComputeShader shader, ParticleWorldCapacity capacity, Vector3 origin)
         {
             _shader = UnityEngine.Object.Instantiate(shader);
             _shader.hideFlags = HideFlags.HideAndDontSave;
@@ -183,6 +188,9 @@ namespace Yu5h1Lib
             int particles = Mathf.Max(1, capacity.particles);
             int constraints = Mathf.Max(1, capacity.constraints);
             int groups = Mathf.Max(1, capacity.rigidGroups);
+            _particleCapacity = particles;
+            _rigidGroupCapacity = groups;
+            _origin = origin;
             _cellCount = Mathf.NextPowerOfTwo(Mathf.Max(1024, particles * 2));
             _memberSlots = new ParticleRangeAllocator(particles);
             _position = Create(particles, 16);
@@ -265,6 +273,18 @@ namespace Yu5h1Lib
                 RebuildActiveLists();
         }
 
+        public void Rebase(Vector3 origin, Vector3 delta)
+        {
+            _origin = origin;
+            if (_disposed || delta == Vector3.zero || _entities.Count == 0)
+                return;
+            _shader.SetVector("_RebaseDelta", delta);
+            _shader.SetInt("_RebaseCount", _particleCapacity);
+            Dispatch(16, _particleCapacity);
+            _shader.SetInt("_RebaseCount", _rigidGroupCapacity);
+            Dispatch(17, _rigidGroupCapacity);
+        }
+
         public void Step(
             float deltaTime,
             ParticleSolverSettings settings,
@@ -288,8 +308,9 @@ namespace Yu5h1Lib
             _shader.SetFloat("_FrictionKinetic", settings.frictionKinetic);
             _shader.SetFloat("_MaxDepenetrationSpeed", settings.maxDepenetrationSpeed);
             _shader.SetInt("_SubstepCount", settings.substeps);
-            _shader.SetFloat("_GroundY", settings.groundY);
+            _shader.SetFloat("_GroundY", settings.groundY - _origin.y);
             _shader.SetInt("_GroundMask", unchecked((int)settings.groundMask));
+            _shader.SetVector(SimulationOriginId, _origin);
             _shader.SetFloat("_CellSize", Mathf.Max(2f * _maxRadius, 1e-4f));
             _shader.SetInt("_CellCount", _cellCount);
 
@@ -337,6 +358,7 @@ namespace Yu5h1Lib
             shader.SetBuffer(kernel, ActiveParticlesId, _activeParticleBuffer);
             shader.SetBuffer(kernel, GroupsId, _groups);
             shader.SetInt(ActiveParticleCountId, _activeParticles.Count);
+            shader.SetVector(SimulationOriginId, _origin);
         }
 
         public void BindMedia(ComputeShader shader, int kernel)
@@ -365,6 +387,7 @@ namespace Yu5h1Lib
             block.SetBuffer(ActiveParticlesId, _activeParticleBuffer);
             block.SetBuffer(GroupsId, _groups);
             block.SetInt(ActiveParticleCountId, _activeParticles.Count);
+            block.SetVector(SimulationOriginId, _origin);
         }
 
         public void RequestPositions(RangeInt particles, Action<Vector4[]> onComplete)
@@ -374,8 +397,23 @@ namespace Yu5h1Lib
                 onComplete?.Invoke(null);
                 return;
             }
+            Vector3 origin = _origin;
             AsyncGPUReadback.Request(_position, particles.length * 16, particles.start * 16, request =>
-                onComplete?.Invoke(request.hasError ? null : request.GetData<Vector4>().ToArray()));
+            {
+                if (request.hasError)
+                {
+                    onComplete?.Invoke(null);
+                    return;
+                }
+                Vector4[] array = request.GetData<Vector4>().ToArray();
+                if (origin != Vector3.zero)
+                    for (int i = 0; i < array.Length; i++)
+                    {
+                        Vector4 p = array[i];
+                        array[i] = new Vector4(p.x + origin.x, p.y + origin.y, p.z + origin.z, p.w);
+                    }
+                onComplete?.Invoke(array);
+            });
         }
 
         public void RequestReadback(
@@ -413,10 +451,11 @@ namespace Yu5h1Lib
                 onComplete?.Invoke(readback);
             }
 
+            Vector3 origin = _origin;
             AsyncGPUReadback.Request(_position, particles.length * 16, particles.start * 16, r => Finish(r, done =>
-                readback.Positions = ToVectors(done.GetData<Vector4>())));
+                readback.Positions = ToVectors(done.GetData<Vector4>(), origin)));
             AsyncGPUReadback.Request(_velocity, particles.length * 16, particles.start * 16, r => Finish(r, done =>
-                readback.Velocities = ToVectors(done.GetData<Vector4>())));
+                readback.Velocities = ToVectors(done.GetData<Vector4>(), Vector3.zero)));
             if (constraints.length > 0)
             {
                 int stride = Marshal.SizeOf<GpuConstraint>();
@@ -515,11 +554,12 @@ namespace Yu5h1Lib
             int count = entity.particles.length;
             var positions = new Vector4[count];
             var velocities = new Vector4[count];
+            Vector3 simPosePosition = pose.position - _origin;
             for (int i = 0; i < count; i++)
             {
                 ParticleSpawn spawn = rest.particles[i];
-                Vector3 world = pose.position + pose.rotation * spawn.position;
-                positions[i] = new Vector4(world.x, world.y, world.z, spawn.invMass);
+                Vector3 sim = simPosePosition + pose.rotation * spawn.position;
+                positions[i] = new Vector4(sim.x, sim.y, sim.z, spawn.invMass);
                 Vector3 velocity = restVelocity ? pose.rotation * spawn.velocity : Vector3.zero;
                 velocities[i] = new Vector4(velocity.x, velocity.y, velocity.z, 0f);
             }
@@ -565,13 +605,13 @@ namespace Yu5h1Lib
                         Vector3 offset = rest.particles[indices[m]].position - centroid;
                         offsets[memberCursor + m] = new Vector4(offset.x, offset.y, offset.z, 0f);
                     }
-                Vector3 worldCentroid = pose.position + pose.rotation * centroid;
+                Vector3 simCentroid = simPosePosition + pose.rotation * centroid;
                 groups[g] = new GpuGroup
                 {
                     memberStart = hasMembers ? (uint)(entity.members.start + memberCursor) : 0u,
                     memberCount = hasMembers ? (uint)indices.Length : 0u,
                     rotation = new Vector4(pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w),
-                    centroid = new Vector4(worldCentroid.x, worldCentroid.y, worldCentroid.z, 0f)
+                    centroid = new Vector4(simCentroid.x, simCentroid.y, simCentroid.z, 0f)
                 };
                 memberCursor += indices.Length;
             }
@@ -636,8 +676,12 @@ namespace Yu5h1Lib
         {
             if (!_entities.TryGetValue(change.entityId, out Entity entity))
                 return;
-            _shader.SetMatrix("_RangeTransform", change.transformDelta);
-            Quaternion rotation = change.transformDelta.rotation;
+            Matrix4x4 simDelta = _origin == Vector3.zero
+                ? change.transformDelta
+                : Matrix4x4.TRS(change.pose.position - _origin, change.pose.rotation, Vector3.one)
+                  * Matrix4x4.TRS(change.previousPose.position - _origin, change.previousPose.rotation, Vector3.one).inverse;
+            _shader.SetMatrix("_RangeTransform", simDelta);
+            Quaternion rotation = simDelta.rotation;
             _shader.SetVector("_RangeRotation", new Vector4(rotation.x, rotation.y, rotation.z, rotation.w));
             _shader.SetVector("_RangeVelocity", change.velocity);
             _shader.SetInt("_RangeStart", entity.particles.start);
@@ -705,13 +749,14 @@ namespace Yu5h1Lib
             for (int k = 0; k < count; k++)
             {
                 ParticleColliderState c = colliders[k];
+                Vector3 center = c.center - _origin;
                 _colliderData[k] = new GpuCollider
                 {
                     shape = (uint)c.shape,
                     mask = c.mask,
-                    center = new Vector4(c.center.x, c.center.y, c.center.z, c.radius),
-                    pointA = c.pointA,
-                    pointB = c.pointB,
+                    center = new Vector4(center.x, center.y, center.z, c.radius),
+                    pointA = c.pointA - _origin,
+                    pointB = c.pointB - _origin,
                     halfExtents = c.halfExtents,
                     axisX = c.axisX,
                     axisY = c.axisY,
@@ -743,7 +788,7 @@ namespace Yu5h1Lib
                     : m.rotation;
                 _mediumData[k] = new GpuMedium
                 {
-                    center = m.center,
+                    center = m.center - _origin,
                     halfExtents = m.halfExtents,
                     axisX = rotation * Vector3.right,
                     axisY = rotation * Vector3.up,
@@ -811,11 +856,20 @@ namespace Yu5h1Lib
             }
         }
 
-        static Vector3[] ToVectors(Unity.Collections.NativeArray<Vector4> data)
+        static Vector3[] ToVectors(Unity.Collections.NativeArray<Vector4> data, Vector3 offset)
         {
             var vectors = new Vector3[data.Length];
+            if (offset == Vector3.zero)
+            {
+                for (int i = 0; i < data.Length; i++)
+                    vectors[i] = data[i];
+                return vectors;
+            }
             for (int i = 0; i < data.Length; i++)
-                vectors[i] = data[i];
+            {
+                Vector4 v = data[i];
+                vectors[i] = new Vector3(v.x + offset.x, v.y + offset.y, v.z + offset.z);
+            }
             return vectors;
         }
     }

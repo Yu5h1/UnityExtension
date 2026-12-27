@@ -18,7 +18,7 @@ void SetParticles(uint3 id : SV_DispatchThreadID)
         return;
     uint i = _TestIndices[id.x];
     float4 position = _Position[i];
-    float3 placed = _TestPositions[id.x].xyz;
+    float3 placed = _TestPositions[id.x].xyz - _SimulationOrigin;
     _Position[i] = float4(placed, position.w);
     _Previous[i] = float4(placed, 0.0);
     _Velocity[i] = float4(_TestVelocities[id.x].xyz, 0.0);

@@ -46,6 +46,7 @@ uint _SubstepCount;
 float _Substep;
 float _StepTime;
 float3 _Gravity;
+float3 _SimulationOrigin;
 
 float4 QuaternionMultiply(float4 a, float4 b)
 {
@@ -69,7 +70,7 @@ StructuredBuffer<ParticleRigidGroup> _Groups;
 float3 RigidGroupPoint(uint g, float3 offsetFromRestCentre)
 {
     ParticleRigidGroup group = _Groups[g];
-    return group.massCenter.xyz + Rotate(group.rotation, offsetFromRestCentre);
+    return (group.massCenter.xyz + _SimulationOrigin) + Rotate(group.rotation, offsetFromRestCentre);
 }
 
 // localToWorld of a mesh authored in the entity's local frame and drawn by rigid group g.
@@ -80,7 +81,7 @@ float4x4 RigidGroupMatrix(uint g, float3 restCentre)
     float3 x = Rotate(q, float3(1.0, 0.0, 0.0));
     float3 y = Rotate(q, float3(0.0, 1.0, 0.0));
     float3 z = Rotate(q, float3(0.0, 0.0, 1.0));
-    float3 t = group.massCenter.xyz - Rotate(q, restCentre);
+    float3 t = (group.massCenter.xyz + _SimulationOrigin) - Rotate(q, restCentre);
     return float4x4(
         x.x, y.x, z.x, t.x,
         x.y, y.y, z.y, t.y,

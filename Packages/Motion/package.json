@@ -5,6 +5,7 @@
   "description": "Shared native Throw2D and Scatter2D numerical services for Windows x64 and Android ARM64, and GPU particle physics (in development).",
   "unity": "6000.6",
   "dependencies": {
-    "com.yu5h1.library": "1.0.1"
+    "com.yu5h1.library": "1.0.1",
+    "com.unity.render-pipelines.universal": "17.3.0"
   }
 }

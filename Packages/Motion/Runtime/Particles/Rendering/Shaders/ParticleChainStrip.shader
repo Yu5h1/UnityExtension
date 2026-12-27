@@ -54,9 +54,10 @@ Shader "Yu5h1Lib/Particles/ChainStrip"
             float tangentLength = length(tangent);
             tangent = tangentLength > 1e-6 ? tangent / tangentLength : float3(0, 1, 0);
 
-            float3 viewDir = normalize(_WorldSpaceCameraPos - pos);
+            float3 worldPos = pos + _SimulationOrigin;
+            float3 viewDir = normalize(_WorldSpaceCameraPos - worldPos);
             float3 offset = normalize(cross(tangent, viewDir)) * _StripWidth;
-            return pos + offset * side;
+            return worldPos + offset * side;
         }
         ENDCG
 

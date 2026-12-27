@@ -1,12 +1,16 @@
 using System;
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Yu5h1Lib.Tests
 {
     /// <summary>
-    ///   A temporary orthographic camera that renders into a RenderTexture, with helpers to sample
-    ///   the result at world positions, for the pixel checks of ParticleRendering.
+    ///   A temporary orthographic camera that renders into a RenderTexture under URP, with helpers to
+    ///   isolate scene lights, add controlled lights and sample the result at world positions, for
+    ///   the pixel checks of ParticleRendering 1.2.0.
     /// </summary>
     internal sealed class ParticleRenderRig : IDisposable
     {
@@ -16,9 +20,53 @@ namespace Yu5h1Lib.Tests
         readonly RenderTexture _target;
         readonly Texture2D _readback;
         readonly int _size;
+        readonly List<GameObject> _lightObjects = new List<GameObject>();
+        readonly List<Light> _isolatedLights = new List<Light>();
+        readonly RenderPipelineAsset _previousQualityPipeline;
+        readonly RenderPipelineAsset _previousDefaultPipeline;
+        readonly UniversalRendererData _rendererData;
+        readonly UniversalRenderPipelineAsset _pipelineAsset;
+        readonly bool _restoresPipeline;
+        AmbientMode _previousAmbientMode;
+        Color _previousAmbientLight;
+        float _previousAmbientIntensity;
+        DefaultReflectionMode _previousReflectionMode;
+        float _previousReflectionIntensity;
+        bool _previousFog;
+        bool _restoresAmbient;
 
-        public ParticleRenderRig(Vector3 position, Quaternion rotation, float orthographicSize, int size = 256)
+        public ParticleRenderRig(
+            Vector3 position,
+            Quaternion rotation,
+            float orthographicSize,
+            int size = 256,
+            bool useRenderingLayers = false)
         {
+            if (!(GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset active)
+                || (useRenderingLayers && !active.useRenderingLayers))
+            {
+                _previousQualityPipeline = QualitySettings.renderPipeline;
+                _previousDefaultPipeline = GraphicsSettings.defaultRenderPipeline;
+                _restoresPipeline = true;
+                _rendererData = ScriptableObject.CreateInstance<UniversalRendererData>();
+                _rendererData.hideFlags = HideFlags.HideAndDontSave;
+                ResourceReloader.ReloadAllNullIn(_rendererData, UniversalRenderPipelineAsset.packagePath);
+                _pipelineAsset = UniversalRenderPipelineAsset.Create(_rendererData);
+                _pipelineAsset.hideFlags = HideFlags.HideAndDontSave;
+                _pipelineAsset.supportsHDR = false;
+                _pipelineAsset.msaaSampleCount = 1;
+                if (useRenderingLayers)
+                {
+                    var serialized = new SerializedObject(_pipelineAsset);
+                    SerializedProperty lightLayers = serialized.FindProperty("m_SupportsLightLayers");
+                    if (lightLayers != null)
+                        lightLayers.boolValue = true;
+                    serialized.ApplyModifiedPropertiesWithoutUndo();
+                }
+                QualitySettings.renderPipeline = _pipelineAsset;
+                GraphicsSettings.defaultRenderPipeline = _pipelineAsset;
+            }
+
             _size = size;
             _object = new GameObject("RenderRig") { hideFlags = HideFlags.HideAndDontSave };
             Camera = _object.AddComponent<Camera>();
@@ -38,6 +86,59 @@ namespace Yu5h1Lib.Tests
         }
 
         public Camera Camera { get; }
+
+        public void IsolateLights()
+        {
+            foreach (Light light in ObjectUtility.FindObjects<Light>(false))
+            {
+                if (light == null || !light.enabled || _lightObjects.Contains(light.gameObject))
+                    continue;
+                light.enabled = false;
+                _isolatedLights.Add(light);
+            }
+        }
+
+        public void SetFlatAmbient(Color ambient, float reflectionIntensity = 0f)
+        {
+            if (!_restoresAmbient)
+            {
+                _previousAmbientMode = RenderSettings.ambientMode;
+                _previousAmbientLight = RenderSettings.ambientLight;
+                _previousAmbientIntensity = RenderSettings.ambientIntensity;
+                _previousReflectionMode = RenderSettings.defaultReflectionMode;
+                _previousReflectionIntensity = RenderSettings.reflectionIntensity;
+                _previousFog = RenderSettings.fog;
+                _restoresAmbient = true;
+            }
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = ambient;
+            RenderSettings.ambientIntensity = 1f;
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            RenderSettings.reflectionIntensity = reflectionIntensity;
+            RenderSettings.fog = false;
+        }
+
+        public Light AddLight(
+            LightType type,
+            Vector3 position,
+            Quaternion rotation,
+            Color color,
+            float intensity = 1f,
+            float range = 10f,
+            uint renderingLayers = 1u)
+        {
+            var go = new GameObject($"Rig{type}Light") { hideFlags = HideFlags.HideAndDontSave };
+            _lightObjects.Add(go);
+            go.transform.SetPositionAndRotation(position, rotation);
+            var light = go.AddComponent<Light>();
+            light.type = type;
+            light.color = color;
+            light.intensity = intensity;
+            light.range = range;
+            light.shadows = LightShadows.None;
+            light.GetUniversalAdditionalLightData().renderingLayers = renderingLayers;
+            return light;
+        }
 
         public void Render()
         {
@@ -98,6 +199,32 @@ namespace Yu5h1Lib.Tests
         public void Dispose()
         {
             Camera.targetTexture = null;
+            foreach (GameObject lightObject in _lightObjects)
+                if (lightObject != null)
+                    UnityEngine.Object.DestroyImmediate(lightObject);
+            _lightObjects.Clear();
+            foreach (Light light in _isolatedLights)
+                if (light != null)
+                    light.enabled = true;
+            _isolatedLights.Clear();
+            if (_restoresAmbient)
+            {
+                RenderSettings.ambientMode = _previousAmbientMode;
+                RenderSettings.ambientLight = _previousAmbientLight;
+                RenderSettings.ambientIntensity = _previousAmbientIntensity;
+                RenderSettings.defaultReflectionMode = _previousReflectionMode;
+                RenderSettings.reflectionIntensity = _previousReflectionIntensity;
+                RenderSettings.fog = _previousFog;
+            }
+            if (_restoresPipeline)
+            {
+                QualitySettings.renderPipeline = _previousQualityPipeline;
+                GraphicsSettings.defaultRenderPipeline = _previousDefaultPipeline;
+                if (_pipelineAsset != null)
+                    UnityEngine.Object.DestroyImmediate(_pipelineAsset);
+                if (_rendererData != null)
+                    UnityEngine.Object.DestroyImmediate(_rendererData);
+            }
             UnityEngine.Object.DestroyImmediate(_object);
             UnityEngine.Object.DestroyImmediate(_target);
             UnityEngine.Object.DestroyImmediate(_readback);

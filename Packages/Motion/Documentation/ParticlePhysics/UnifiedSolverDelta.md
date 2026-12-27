@@ -16,10 +16,10 @@
 
 | 項目 | 提交 | Motion 現況 | 是否需要復刻 |
 |---|---|---|---|
-| [1. 魚身改用 URP 光照](#1-魚身改用-urp-光照) | `1770377`、`21021c8` | 沒有 | 需要 |
-| [2. 依 URP rendering layers 過濾光照](#2-依-urp-rendering-layers-過濾光照) | `9171c5c` | 沒有 | 需要，與第 1 項一起做 |
-| [3. 模擬原點](#3-模擬原點) | `133c4a7`、`8396198` | 沒有 | 需要處理，做法尚未決定 |
-| [4. Play 中編輯材質立即生效](#4-play-中編輯材質立即生效) | `d46d744`、`7bdab0a` | 已有，做法不同 | 不需要 |
+| [1. 魚身改用 URP 光照](#1-魚身改用-urp-光照) | `1770377`、`21021c8` | 已復刻（2026-12-27） | 已完成，待跑測試驗收 |
+| [2. 依 URP rendering layers 過濾光照](#2-依-urp-rendering-layers-過濾光照) | `9171c5c` | 已復刻（2026-12-27，涵蓋魚身與剛體碎片） | 已完成，待跑測試驗收 |
+| [3. 模擬原點](#3-模擬原點) | `133c4a7`、`8396198` | 已實作於 `ParticleWorld`（2026-12-27） | 已完成，待跑測試驗收 |
+| [4. Play 中編輯材質立即生效](#4-play-中編輯材質立即生效) | `d46d744`、`7bdab0a` | 已有，做法不同（補上更換 shader 重建） | 不需要 |
 | [5. 重用驅動器的三項修正](#5-重用驅動器的三項修正) | `df43678`、`1307b83`、`8b23eaa` | 沒有這個機制 | 不需要 |
 | [6. 以組件名稱引用第三方求解器](#6-以組件名稱引用第三方求解器) | `3cfd209` | 不引用第三方求解器 | 不需要 |
 | [7. Unity 6000.6 的相容修正](#7-unity-60006-的相容修正) | `08e59ad`、`daa797f` | 沒有用到出問題的 API | 不需要 |
@@ -114,9 +114,7 @@
 - **Motion 現況**：`Runtime/Particles` 與 `Editor/Particles` 沒有用到這些 API，也沒有用編輯器變更事件。
 - **是否需要復刻**：不需要。
 
-## 待使用者決定
+## 已定案決策（2026-12-27 使用者決定）
 
-1. **Motion package 是否依賴 URP。** 第 1、2 項的光照要使用 URP 的 shader 程式庫。Motion package 目前只依賴 `com.yu5h1.library`，四個繪製 shader 都不依賴任何 render pipeline。舊套件的 shader 直接引用 URP 的檔案，但 `package.json` 沒有宣告這個依賴。
-2. **模擬原點放在哪裡。** 第 3 項有兩種做法：
-   - Motion 的世界自己提供模擬原點，粒子位置改存相對值。場景可以留在原位，但 ParticleSolver 與 ParticleWorld 的規格要改，上面列出的每個位置都要換算。
-   - 依 ParticleSolver 現有的建議，BonghuoVR 把場景移近世界座標原點，Motion 不改。
+1. **Motion package 正式依賴 URP。** `Packages/Motion/package.json` 宣告依賴 `com.unity.render-pipelines.universal`（`17.3.0`，對應最舊支援編輯器 Unity 6000.3.9f1 內建版本，並相容 6000.6.0f1 的 `17.6.0`）；魚身（`ParticleArticulatedMesh.shader`）與剛體碎片預設 shader（`ParticleRigidMesh.shader`）直接使用 URP ShaderLibrary，並透過 `_ParticleRenderingLayerMask` 支援 Light Layers 光照過濾，同時保留 VR Single Pass Instanced 與 Multiview（[ParticleRendering 1.2.0](ParticleRendering.md)）。
+2. **模擬原點由 `ParticleWorld` 提供。** `ParticleWorld` 擁有世界座標下的 `SimulationOrigin` 與步驟邊界原子平移（Rebase）機制及 `OriginRebased` 事件（[ParticleWorld 1.4.0 WORLD-17](ParticleWorld.md#模擬原點與平移world-17)、[ParticleSolver 1.3.0](ParticleSolver.md#單位與座標)、[ParticleExtensions 1.4.0](ParticleExtensions.md)）：對外 API、碰撞體、介質、錨定／抓取、發射器與非同步讀回維持世界座標，GPU 緩衝區存放相對模擬原點的位置，四個繪製 shader 在 GPU 端加回 `_SimulationOrigin`。原點何時跟隨船隻或場景移動由消費端（如 BonghuoVR）呼叫 `SimulationOrigin`／`SetSimulationOrigin` 決定。

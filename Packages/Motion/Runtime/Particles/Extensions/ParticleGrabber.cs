@@ -149,7 +149,7 @@ namespace Yu5h1Lib
             }
             if (_state == State.Pending && !TryPrepareCapture(context))
                 return;
-            Holds.SetHolders(_previous, _current, 1);
+            Holds.SetHolders(_previous, _current, 1, context.SimulationOrigin);
             _simulated = true;
         }
 

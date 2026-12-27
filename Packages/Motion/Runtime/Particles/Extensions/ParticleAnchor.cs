@@ -113,7 +113,7 @@ namespace Yu5h1Lib
                 }
             (_last, _next) = (_next, _last);
             _next.Clear();
-            Holds.SetHolders(_previous, _current, holders);
+            Holds.SetHolders(_previous, _current, holders, context.SimulationOrigin);
             Holds.SetEntries(_entries, entries);
         }
 
