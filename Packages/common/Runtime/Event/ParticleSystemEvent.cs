@@ -38,7 +38,12 @@ namespace Yu5h1Lib
         {
             Init();
         }
-        private void Start()
+        protected virtual void Start() => PrepareParticleSystem();
+
+        /// <summary>
+        /// Turns on the stopped callback and collects <see cref="subParticleSystems"/>.
+        /// </summary>
+        protected void PrepareParticleSystem()
         {
             var main = particleSystem.main;
             main.stopAction = ParticleSystemStopAction.Callback;
