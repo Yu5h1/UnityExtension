@@ -1,6 +1,65 @@
 # 木箱三模式效能實測
 
-## 單一元件重構後的回歸
+## P2 與 P3 木箱驗收
+
+**預設保留 Rigidbody。** 14 片木板加 32 或 128 片木屑時，原生剛體的一般幀和重播都較快。512 片時 Hybrid 的一般幀 p95 僅少 0.012 ms，三次啟動的範圍有重疊。原生剛體的 p99 和密集重播仍較低。對高速板的視覺木屑，Motion 能減少這兩個案例的板內跨面。要用木板擋人、承重或和木屑互推，保留原生接觸並另外驗證遊戲速度及碰撞偵測模式。
+
+### 效能
+
+2026-12-29，Unity 6000.6.0f1、Windows x64 IL2CPP Release、D3D11、RTX 5060 Ti、Ryzen 7 7800X3D，960 × 600。使用[新建木箱](Fragments.md#試玩木箱)的單一 FragmentEffect。Rigidbody 的兩組都用原生剛體，Physics Particles 的兩組都用四點群，Hybrid 為原生木板加粒子木屑。Hybrid 兩組不互撞。零木屑的 Hybrid 不啟動 GPU。
+
+每個渲染幀推進 20 ms，粒子 8 子步，關閉垂直同步與幀率上限。表列正式設定的**整幀經過時間 p95**，單位 ms，包含繪製、排程與讀回相關成本。一般幀是每輪 200 幀中第 80 幀追加推力，重播是每一幀回收再擊破。重播負載只模擬反覆借還同一個木箱。
+
+| 木屑 | Rigidbody | Physics Particles | Hybrid | Rigidbody 重播 | Physics Particles 重播 | Hybrid 重播 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.335 | 0.463 | 0.335 | 0.429 | 0.570 | 0.425 |
+| 32 | 0.395 | 0.502 | 0.494 | 0.657 | 0.775 | 0.815 |
+| 128 | 0.580 | 0.655 | 0.675 | 1.358 | 1.472 | 1.581 |
+| 512 | 1.456 | 1.457 | 1.444 | 3.960 | 4.400 | 4.420 |
+
+- [36 組計時與回收資料](FragmentCrateTimings.csv)涵蓋三套場地參數。每套獨立啟動三次，輪換起始模式，每次重載場景測 12 組。每組合併 1,800 個一般幀與 300 個重播幀，百分位採最近秩。總計 75,600 幀。每次暖機都確認全部碎片在第二次推力後 16 幀上升超過 0.1 m，回收後活動數歸零。512 片時全粒子預留 526 群，Hybrid 預留 512 群。
+- 512 片按上表次序，三次一般幀 p95 範圍為 1.436–1.501、1.428–1.488、1.428–1.456 ms。合併 p99 為 1.888、2.068、2.085 ms。粒子已收到當代姿勢的幀延後 2 個模擬步（p95），其餘粒子負載為 3 步。這是步數差，無法直接換算螢幕延遲。
+- `Legacy` 保留舊場地，插值、P2、P3、靜止板選項均關閉，阻尼為 0。`P2` 使用插值、匹配後修正、靜止板選項與阻尼 0.35。`P3` 在 P2 基礎上開啟掃掠，直接沿用新建場景。512 片全粒子按 Legacy、P2、P3 的整幀 p95 為 1.432、1.455、1.457 ms，Hybrid 為 1.421、1.451、1.444 ms。只有 P2 與 P3 之間單獨改動掃掠。原生剛體不讀取這些粒子參數。
+
+### 靜止地板與落地
+
+獨立執行[逐片量測](FragmentCrateRest.csv)，每配置一次。第一次擊破後不追加推力，逐步等到正確姿勢，記錄至 6 秒。第 250 到 300 步之間，將 50 段質心位移長度相加。下表只列 512 片木屑，斜線左右依序為**全粒子 / Hybrid**。超過 1 mm 的統計涵蓋滑行、滾動及掉落，無法直接判定抖動或睡眠。同步等待不計入上表。
+
+| 設定 | 路程超過 1 mm | 路程 p95（mm） | 6 秒內中心出界 |
+| --- | ---: | ---: | ---: |
+| Legacy | 19 / 16 | 0.030 / 0.024 | 7 / 2 |
+| Raw，原始插值、P2、P3 | 505 / 509 | 6512 / 6912 | 70 / 67 |
+| Settle，Raw 加靜止板選項 | 14 / 18 | 0.030 / 0.030 | 3 / 0 |
+| P2，靜止板選項及阻尼 0.35 | 11 / 9 | 0.030 / 0.024 | 0 / 0 |
+| P3，新木箱 | 11 / 9 | 0.030 / 0.024 | 0 / 0 |
+
+原始 P3 持續在地板淺接觸上整群平移。Raw 兩種模式各有 63 片向下跨過地板中面，依跨面時的外接球判讀都在板外。新木箱改用[靜止板接觸](ParticlePhysics/ParticleSolver.md#靜止板接觸)，並將木箱粒子阻尼設為 0.35，會連帶縮短飛行距離。全部 12 組合計 2,184 片，中心均未離開 32 × 32 m 地板投影，也未落到中面下方。
+
+原生剛體在同一輪有 7/512 片木屑超過 1 mm。14 片木板分別有 4、3、1 片超過門檻，其中 Hybrid 的原生木板 0 仍移動約 474 mm。512 片時，另在首次擊破的 100 個顯示姿勢觀察木板 / 木屑定向盒最低點，最深入地面分別為 79.5 / 114.7、43.8 / 21.0、92.7 / 20.7 mm。外形邊緣可低於地面，四點代理與非同步姿勢都會影響畫面。
+
+### 高速板與高速碎片
+
+以同一場景的 14 片木板和 32 片木屑，將地板改為 4 × 0.08 × 4 m，右緣 X = 0.35 m。第 3 步讓運動學板上升 1.12 m，或讓板保持靜止並對全部碎片施加向下 56 m/s 速度變化。先模擬原生物理，再讓 Motion 取得同一步末板姿勢。每案三次重播，另追蹤 8 步。這是原生 20 ms 離散步與粒子 8 子步的壓力測試，未比較 PhysX CCD。
+
+[逐輪碰撞資料](FragmentCrateImpacts.csv)共兩案各 7,590 筆原始姿勢，彙整為 60 列。每片取盒面四角內縮後的球心。表格是**撞擊當步由正側到背側的探點數**，三輪一致。以兩端中心線性位移、最短弧旋轉及半徑保留邊界餘量，兩端都明確在投影內才列板內。全程明確在同側邊界外的另列板外，其餘待判。板內欄左右為木板 / 木屑，板外與待判欄是兩組合計。
+
+| 模式 | 抬板板內 | 下衝板內 | 抬板板外 / 待判 | 下衝板外 / 待判 |
+| --- | ---: | ---: | ---: | ---: |
+| Rigidbody | 10 / 52 | 10 / 52 | 32 / 2 | 32 / 2 |
+| Physics Particles，P2 | 14 / 52 | 9 / 52 | 36 / 2 | 34 / 2 |
+| Physics Particles，P3 | 0 / 0 | 0 / 0 | 30 / 2 | 30 / 2 |
+| Hybrid，P2 | 10 / 52 | 10 / 52 | 32 / 2 | 32 / 2 |
+| Hybrid，P3 | 10 / 0 | 10 / 0 | 32 / 2 | 32 / 2 |
+
+- 加入 P3 後的粒子組在完整 11 步也沒有記到板內跨面。Hybrid 原生木板全程仍有 10–12（抬板）、23–25（下衝）個板內事件。端點觀測無法排除子步間跨過又返回。長力臂旋轉與板邊複合運動另見[求解器子步實測](FragmentMixedContacts.md#p2-形狀匹配後的接觸與速度)，兩種統計單位不同。
+- 初測只還原 Rigidbody 位置，Transform 仍高出 1.12 m，重播輸入不一致。已排除這批。修正後同步地板及代理、標記瞬移再啟動。30 次擊破初始姿勢差為 0，第 3 步前每片的候選遮罩相符，合計 70 點。候選只依名義行程計算，跨面統計檢查全部 184 點，不能用 70 當分母。撞擊前兩步的自然運動仍有差異，對同模式首輪參考最大 2.207 mm、2.868°。
+- `penetration_mm` 是固定步末探球與方盒的最大重疊，`probe_speed_mps` 是兩步探點位移除以時間。落在背側的探點可能已離開板體，零重疊無法證明沒越面。
+
+## 歷史基準
+
+以下保留早期版本的比較，止於[重跑 Player](#重跑-player)之前。舊輪次使用不同場地設定，請以本頁開頭的數據選型。
+
+### 單一元件重構後的回歸
 
 以一個 `FragmentEffect` 的主組播放木板，Group 1 播放木屑。在下述相同硬體與正式版建置條件下重新執行 12 種配置。每種測 600 個一般幀和 100 個重播幀。逐組檢查全部 14 片主板和指定木屑受到第二次推力，重設後活動數為零。這輪先驗證重構後的行為，不能從兩輪時間差推論元件數量對效能的影響。
 
@@ -15,13 +74,13 @@
 
 另將 `3afdf2d` 原版量測程式搭配新版元件建置，12 組也通過。舊的 `DebrisEffect` 和 `DebrisPlayback` 會發出遷移提示。該次僅驗證相容性，未納入上表。
 
-## 重構前的選型基準
+### 重構前的選型基準
 
 以下原始量測取自 `3afdf2d` 的雙元件版本，包含獨立開發版的配置與物理分析。
 
 保留 **Rigidbody** 作為木箱預設。14 片主板加 32 或 128 片木屑時，原生剛體的整幀 p95 較低。加到 512 片時，**Hybrid** 的 p95 約省 0.26 ms（15%），但 p99、首次擊破與密集重播都較慢。需要玩家推擠、阻擋、堆疊或木屑撞擊木板時，保留原生剛體。大量、短時間、只需碰地的裝飾性木屑才值得在目標裝置試 Hybrid。
 
-## 同一木箱的量測
+### 同一木箱的量測
 
 Unity 6000.6.0f1，Windows x64 IL2CPP Release，Direct3D 11，Ryzen 7 7800X3D、RTX 5060 Ti。960 × 600、關閉垂直同步與幀率上限，實際繪製同一台相機、光源、材質及木箱。固定模擬間隔 0.02 秒，每個渲染幀推進一個物理步。表內為經過的實際時間，單位 ms。只代表這個獨立場景與這台電腦。
 
@@ -44,7 +103,7 @@ Unity 6000.6.0f1，Windows x64 IL2CPP Release，Direct3D 11，Ryzen 7 7800X3D、
 
 零木屑時 Hybrid 也只開原生木板，兩列差距可用來觀察測量波動。512 片三次啟動的整幀 p95 分別為 Rigidbody 2.039 / 1.580 / 1.477、Physics Particles 1.899 / 1.998 / 1.458、Hybrid 1.524 / 1.548 / 1.453 ms。沒有足夠證據把 512 設成跨裝置自動切換點。主執行緒與 GPU 欄取 FrameTimingManager 回報的新時間戳，排除無效樣本，各列有效 GPU 樣本為 1,366 至 1,799 筆。GPU 整幀含渲染，未分離純求解時間。主執行緒與 GPU 可以重疊，不相加。
 
-## 預熱與回收
+### 預熱與回收
 
 以下固定 512 片木屑。預熱含選擇、首次準備粒子場地及保留池，第一幀從預熱後首次擊破算到下一次更新，兩者取三次平均。記憶體為各次該組結尾 Unity 總配置的最大觀測值，會受前序場景及資源快取影響，不能推算單片大小。最後兩欄來自另一個 IL2CPP Development Player，僅供找出成本來源。
 
@@ -56,7 +115,7 @@ Unity 6000.6.0f1，Windows x64 IL2CPP Release，Direct3D 11，Ryzen 7 7800X3D、
 
 一般播放三組的開發版整幀 GC 配置 p95 都是 419 B。重播沿用同一組物件、網格與材質，但粒子世界變更佇列及重設陣列仍會配置記憶體。僅在真正擊破時重新取用。停放或瞬移都不能取代完整重置。Physics.Simulate 只涵蓋 Unity 3D 物理，粒子求解和讀回另外執行。批次計數器在開發版回傳零，與實際繪製矛盾，列為缺測。
 
-## 互動與選用界線
+### 互動與選用界線
 
 - 512 片時全粒子共 526 群、2,104 點，混合為 512 群、2,048 點另加 14 個原生剛體。每次重設後活動數為零。三次啟動的每組都確認全部板與木屑在第二次推動 16 幀後高出推動前 0.1 公尺以上。PlayMode 另做 100 次交替位置的重借，逐次等候有效姿勢並比對位移。
 - 粒子 8 子步，共用固定方盒地板，移動板插值及結構連接段關閉。只在同一求解器內碰撞。讀回姿勢的步數差 p95 在 512 片時為 2，其他有效粒子組為 3。排除尚無本代姿勢的幀及逐幀重設組。這是模擬步數差，無法當作實際顯示延遲毫秒數。
@@ -65,12 +124,31 @@ Unity 6000.6.0f1，Windows x64 IL2CPP Release，Direct3D 11，Ryzen 7 7800X3D、
 
 ## 重跑 Player
 
-1. 建立獨立測試專案並安裝 Motion 與必要依賴，啟用 Screen Capture 模組。將 [FragmentCrateBenchmark.cs](../Samples~/FragmentBenchmark/FragmentCrateBenchmark.cs) 複製到測試專案的 Assets。
-2. 依[木箱入口](Fragments.md#試玩木箱)建立新場景，設為建置清單的第一個場景。選 Windows x64、IL2CPP、Frame Timing Stats，關閉 Development Build 後建置。不要使用無繪製模式。
-3. 在 Player 目錄以 PowerShell 執行下列指令。先建立輸出目錄，每次指定未使用的 CSV 檔名。程式量完會自動結束，正常退出碼為 0。
+1. 在已安裝 Motion 和相依套件的獨立 Unity 專案啟用 Screen Capture。將 [FragmentCrateBenchmark.cs](../Samples~/FragmentBenchmark/FragmentCrateBenchmark.cs) 與 [FragmentCrateStability.cs](../Samples~/FragmentBenchmark/FragmentCrateStability.cs) 複製到 Assets。
+2. 依[試玩木箱](Fragments.md#試玩木箱)建立**新場景**，設為建置清單的第一個場景。設定 Windows x64、IL2CPP、Faster (smaller) builds、Managed Stripping Level Medium、Frame Timing Stats，關閉 Development Build。建置為 `Crate.exe`。保留繪製，關閉同機其他效能測試。
+3. 在 Player 目錄開啟 PowerShell。將本頁同目錄的 [summarize_crate.py](summarize_crate.py) 複製到該目錄，使用 Python 3.10 以上執行。以下每次建立獨立結果目錄。每個 Player 結束後才啟動下一個。
 
 ```powershell
-.\Crate.exe -force-d3d11 -screen-fullscreen 0 -screen-width 960 -screen-height 600 -logFile "$PWD\crateA.log" -fragmentBenchmark "$PWD\crateA.csv"
+$dir = (New-Item -ItemType Directory -Path ("crate-" + (Get-Date -Format yyyyMMdd-HHmmss)) -ErrorAction Stop).FullName
+function Invoke-CratePlayer([string]$Name, [string[]]$Options) {
+    $flags = @('-force-d3d11', '-screen-fullscreen', '0', '-screen-width', '960', '-screen-height', '600',
+        '-logFile', ('"{0}\{1}.log"' -f $dir, $Name)) + $Options + ('"{0}\{1}.csv"' -f $dir, $Name)
+    $process = Start-Process -FilePath "$PWD\Crate.exe" -ArgumentList $flags -Wait -PassThru -WindowStyle Hidden
+    if ($process.ExitCode -ne 0) { throw "Check $dir\$Name.log" }
+}
+Invoke-CratePlayer lift @('-fragmentStability')
+Invoke-CratePlayer dive @('-fragmentDive', '-fragmentStability')
+foreach ($profile in 'Raw','Settle','P3','P2','Legacy') {
+    Invoke-CratePlayer "rest${profile}0" @('-fragmentContacts', $profile, '-fragmentSettle', '-fragmentBenchmark')
+}
+$profiles = 'P3','Legacy','P2'
+foreach ($i in 0..2) {
+    foreach ($j in 0..2) {
+        $profile = $profiles[($i + $j) % 3]
+        Invoke-CratePlayer "$profile$i" @('-fragmentContacts', $profile, '-fragmentFirst', "$i", '-fragmentBenchmark')
+    }
+}
+python -B .\summarize_crate.py $dir "$dir\lift.csv" "$dir\dive.csv" "$dir\summary"
 ```
 
-4. 每次應有 8,400 筆資料、12 組各 700 個渲染幀、6 張 128 片對照圖及 `Done errors=0`。依模式及木屑數分組。一般幀用 run 0–2，重播用 run 3，取各組 `wall_ms`。其他欄位的負數代表缺測。另建 Development Player 取配置與物理資料，不混入正式版計時。
+4. 正常退出碼為 0，日誌有 `Done errors=0`。一般量測每次 8,400 筆，另存 128 片的 6 張畫面。其他量測各自寫出 CSV，勿合併不同執行檔或中途失敗的樣本。比對 `summary` 三份表格的觀測值。腳本檢查樣本完整性、讀回步數、遮罩及池容量，沒有為不同硬體設定統一時間上限。

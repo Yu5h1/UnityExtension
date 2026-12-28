@@ -14,6 +14,10 @@ namespace Yu5h1Lib
         [SerializeField, Min(1)] private int capacity;
         [SerializeField] private BoxCollider floor;
         [SerializeField] private bool interpolateColliders;
+        [SerializeField] private bool stabilizeRigidContacts;
+        [SerializeField] private bool sweepPlateContacts;
+        [SerializeField, Min(0f)] private float damping;
+        [SerializeField] private bool settleOnStaticPlates;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct FragmentImpulse
@@ -41,6 +45,12 @@ namespace Yu5h1Lib
         private PoseRequest[] requests;
 
         public int Capacity => bodies?.Length ?? capacity;
+        public BoxCollider Floor => floor;
+        public bool InterpolateColliders => interpolateColliders;
+        public bool StabilizeRigidContacts => stabilizeRigidContacts;
+        public bool SweepPlateContacts => sweepPlateContacts;
+        public float Damping => damping;
+        public bool SettleOnStaticPlates => settleOnStaticPlates;
         public int ReservedCount => solver ? solver.UsedRigidGroups : 0;
         public int ActiveCount => solver ? solver.ActiveParticleCount / FragmentParticleBody.Members : 0;
         public int StepCount => solver ? solver.StepCount : 0;
@@ -52,14 +62,30 @@ namespace Yu5h1Lib
 
         /// <summary>Stores the common budget, floor and optional collider interpolation for this stage.</summary>
         public bool Configure(int capacity, BoxCollider floor, bool interpolateColliders = false)
+            => Configure(capacity, floor, interpolateColliders, false, false);
+
+        /// <summary>Chooses contact handling before the first successful preparation of this world.</summary>
+        public bool Configure(int capacity, BoxCollider floor, bool interpolateColliders,
+            bool stabilizeRigidContacts, bool sweepPlateContacts, float damping = 0f, bool settleOnStaticPlates = false)
         {
             if (solver) return Fail("A prepared fragment world cannot be reconfigured.");
             if (capacity < 1 || !floor) return Fail("A positive fragment capacity and a floor box are required.");
+            if (!float.IsFinite(damping) || damping < 0f) return Fail("Damping must be finite and non-negative.");
             this.capacity = capacity;
             this.floor = floor;
             this.interpolateColliders = interpolateColliders;
+            this.stabilizeRigidContacts = stabilizeRigidContacts;
+            this.sweepPlateContacts = sweepPlateContacts;
+            this.damping = damping;
+            this.settleOnStaticPlates = settleOnStaticPlates;
             LastError = null;
             return true;
+        }
+
+        /// <summary>After repositioning a pooled floor, start its next step from the new pose without sweeping the reset.</summary>
+        public void MarkFloorTeleported()
+        {
+            if (proxy) proxy.MarkTeleported();
         }
 
         /// <summary>Checks the GPU path before any fragment group can be acquired or its source hidden.</summary>
@@ -135,6 +161,10 @@ namespace Yu5h1Lib
             solver.Settings.gravity = Physics.gravity;
             solver.Settings.groundMask = 0;
             solver.Settings.interpolateColliders = interpolateColliders;
+            solver.Settings.stabilizeRigidContacts = stabilizeRigidContacts;
+            solver.Settings.sweepPlateContacts = sweepPlateContacts;
+            solver.Settings.damping = damping;
+            solver.Settings.settleOnStaticPlates = settleOnStaticPlates;
             host.SetActive(true);
 
             var shape = new GameObject("Fragment floor");

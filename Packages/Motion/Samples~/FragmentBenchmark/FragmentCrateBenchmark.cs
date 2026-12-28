@@ -31,6 +31,9 @@ namespace Yu5h1Lib
         private readonly FrameTiming[] timing = new FrameTiming[1];
         private readonly Sample[] samples = new Sample[Runs * Frames + Replays];
         private string path;
+        private string contacts;
+        private int firstMode;
+        private bool observeRest;
         private StreamWriter log;
         private int rendered, errors;
         private ulong lastTimestamp;
@@ -95,6 +98,16 @@ namespace Yu5h1Lib
 
         private IEnumerator Run()
         {
+            var args = Environment.GetCommandLineArgs();
+            observeRest = Array.IndexOf(args, "-fragmentSettle") >= 0;
+            int profile = Array.IndexOf(args, "-fragmentContacts");
+            contacts = profile < 0 ? "P3" : profile + 1 < args.Length ? args[profile + 1] : "";
+            Check(contacts == "Legacy" || contacts == "P2" || contacts == "P3" ||
+                (observeRest && (contacts == "Raw" || contacts == "Settle")),
+                "Use -fragmentContacts Legacy, P2 or P3. Raw and Settle are rest-only controls.");
+            int order = Array.IndexOf(args, "-fragmentFirst");
+            Check(order < 0 || order + 1 < args.Length && int.TryParse(args[order + 1], out firstMode) &&
+                firstMode >= 0 && firstMode < 3, "Use -fragmentFirst 0, 1 or 2.");
             Application.logMessageReceived += OnLog;
             RenderPipelineManager.beginCameraRendering += OnRendering;
             Camera.onPreRender += CountCamera;
@@ -104,7 +117,10 @@ namespace Yu5h1Lib
             Time.fixedDeltaTime = Step;
             Time.captureDeltaTime = Time.fixedDeltaTime;
             log = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read));
-            log.WriteLine("mode,chips,run,frame,wall_ms,launch_ms,main_ms,gpu_frame_ms,gc_bytes,batches,pose_lag_steps,physx_ns");
+            log.WriteLine(observeRest ? "contacts,mode,chips,kind,piece,travel_mm,turn_degrees,end_y_m,end_x_m,end_z_m," +
+                "radius_m,first_exit_step,first_exit_x_m,first_exit_z_m,first_return_step,first_down_step," +
+                "first_down_x_m,first_down_z_m,first_down_region,first_below_inside_step" :
+                "mode,chips,run,frame,wall_ms,launch_ms,main_ms,gpu_frame_ms,gc_bytes,batches,pose_lag_steps,physx_ns,contacts,first_mode");
             gc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
             batches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Batches Count");
             physics = ProfilerRecorder.StartNew(ProfilerCategory.Physics, "Physics.Simulate");
@@ -115,7 +131,7 @@ namespace Yu5h1Lib
             for (int m = 0; m < 3; ++m)
             {
                 if (index++ != 0) yield return SceneManager.LoadSceneAsync(0);
-                var mode = (FragmentCrateMode)((m + (index - 1) / 3) % 3);
+                var mode = (FragmentCrateMode)((firstMode + m + (index - 1) / 3) % 3);
                 var routine = Measure(mode, chips);
                 while (routine.MoveNext()) yield return routine.Current;
                 Check(errors == 0, "Player logged an error.");
@@ -134,11 +150,21 @@ namespace Yu5h1Lib
             int gpu = mode == FragmentCrateMode.PhysicsParticles ? total : mode == FragmentCrateMode.Hybrid ? chips : 0;
             for (int i = 0; i < 20; ++i) yield return null;
             Check(!world.Ready, "Unexpected GPU initialization before the comparison.");
+            Check(world.InterpolateColliders && world.StabilizeRigidContacts && world.SweepPlateContacts &&
+                world.SettleOnStaticPlates && world.Damping == 0.35f, "Regenerate the crate with plate settling enabled.");
+            // Keep the generated sample intact for P3. Override only the isolated control scenes.
+            if (contacts != "P3")
+            {
+                bool enhanced = contacts != "Legacy";
+                Check(world.Configure(world.Capacity, world.Floor, enhanced, enhanced, enhanced && contacts != "P2",
+                    contacts == "P2" ? world.Damping : 0f, contacts == "P2" || contacts == "Settle"), world.LastError);
+            }
             long start = Stopwatch.GetTimestamp();
             Check(demo.Select(mode, chips), demo.LastError);
             Check(demo.PrepareComparison(), demo.LastError);
             double prepare = Elapsed(start);
-            Check(world.ReservedCount == gpu && world.ActiveCount == 0, "Invalid standby reservation.");
+            Check(world.Ready == (gpu != 0) && world.ReservedCount == gpu && world.ActiveCount == 0,
+                "Unexpected solver activation or invalid standby reservation.");
             start = Stopwatch.GetTimestamp();
             Check(demo.Strike(), demo.LastError);
             double first = Elapsed(start);
@@ -146,15 +172,27 @@ namespace Yu5h1Lib
             var debris = demo.Playback.GetGroup(1).Root;
             Check(demo.Playback.PieceCount == total && demo.Playback.GetGroup(0).PieceCount == 14 &&
                 demo.Playback.GetGroup(1).PieceCount == chips, "Unexpected playback composition.");
+            if (observeRest)
+            {
+                var rest = ObserveRest(mode, chips, demo, gpu);
+                while (rest.MoveNext()) yield return rest.Current;
+                yield break;
+            }
             yield return null;
             double firstFrame = Elapsed(start);
             float minBoard = float.PositiveInfinity, minChip = chips > 0 ? float.PositiveInfinity : 0;
+            float lastBoard = 0, lastChip = 0;
             var heights = new float[total];
             for (int j = 0; j < 100; j++)
             {
                 yield return null;
-                minBoard = Mathf.Min(minBoard, Lowest(boards, heights, 0));
-                if (chips > 0) minChip = Mathf.Min(minChip, Lowest(debris, heights, 14));
+                lastBoard = Lowest(boards, heights, 0);
+                minBoard = Mathf.Min(minBoard, lastBoard);
+                if (chips > 0)
+                {
+                    lastChip = Lowest(debris, heights, 14);
+                    minChip = Mathf.Min(minChip, lastChip);
+                }
                 if (chips == 128 && (j == 11 || j == 96))
                 {
                     string capture = $"{path}.{mode}.{j}.png";
@@ -166,7 +204,7 @@ namespace Yu5h1Lib
             for (int j = 0; j < 16; ++j) yield return null;
             int raised = Raised(boards, heights, 0);
             int raisedChips = chips > 0 ? Raised(debris, heights, 14) : 0;
-            Check(raised > 0 && (chips == 0 || raisedChips > 0), "Missing push response.");
+            Check(raised == 14 && raisedChips == chips, "Some fragments did not respond to the second push.");
             demo.ResetCrate();
             for (int j = 0; j < 24; ++j) yield return null;
             int cameras = rendered;
@@ -221,13 +259,115 @@ namespace Yu5h1Lib
             {
                 var s = samples[i];
                 log.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                    "{0},{1},{2},{3},{4:F6},{5:F6},{6:F6},{7:F6},{8},{9},{10},{11}",
-                    mode, chips, i / Frames, i % Frames, s.frame, s.hit, s.cpu, s.gpu, s.allocated, s.batches, s.lag, s.physics));
+                    "{0},{1},{2},{3},{4:F6},{5:F6},{6:F6},{7:F6},{8},{9},{10},{11},{12},{13}",
+                    mode, chips, i / Frames, i % Frames, s.frame, s.hit, s.cpu, s.gpu, s.allocated, s.batches, s.lag, s.physics,
+                    contacts, firstMode));
             }
             log.Flush();
             Debug.Log($"[CrateBench] {mode} chips={chips} warm={prepare:F3} launch={first:F3} firstFrame={firstFrame:F3} " +
                 $"minBoard={minBoard:F4} minChip={minChip:F4} steps={steps} reserved={gpu} active={world.ActiveCount} " +
-                $"raisedBoards={raised} raisedChips={raisedChips} memory={memory} rendered={rendered - cameras}");
+                $"raisedBoards={raised} raisedChips={raisedChips} memory={memory} rendered={rendered - cameras} " +
+                $"contacts={contacts} first={firstMode} lastBoard={lastBoard:F5} lastChip={lastChip:F5}");
+        }
+
+        // Sample settled poses separately. Readback waits must never enter the frame timing runs.
+        private IEnumerator ObserveRest(FragmentCrateMode mode, int chips, FragmentCrateDemo demo, int gpu)
+        {
+            var world = demo.Effect.ParticleWorld;
+            int start = world.StepCount;
+            var floor = world.Floor;
+            Check(floor && floor.enabled && floor.transform.rotation == Quaternion.identity,
+                "The rest sample requires the generated axis-aligned floor.");
+            Bounds bounds = floor.bounds;
+            Vector3 low = bounds.min, high = bounds.max;
+            bool Inside(Vector3 p) => p.x >= low.x && p.x <= high.x && p.z >= low.z && p.z <= high.z;
+            float ExitTime(float a, float b, float min, float max) =>
+                b < min ? (min - a) / (b - a) : b > max ? (max - a) / (b - a) : 1f;
+            string Classify(Vector3 point, float radius)
+            {
+                float x = Mathf.Max(low.x - point.x, point.x - high.x);
+                float z = Mathf.Max(low.z - point.z, point.z - high.z);
+                if (Mathf.Max(x, z) < -radius) return "inside";
+                x = Mathf.Max(0f, x);
+                z = Mathf.Max(0f, z);
+                return x * x + z * z > radius * radius ? "outside" : "edge";
+            }
+            var pieces = new Transform[14 + chips];
+            var bodies = new Rigidbody[pieces.Length];
+            var previous = new Pose[pieces.Length];
+            var travel = new float[pieces.Length];
+            var rotation = new float[pieces.Length];
+            var radii = new float[pieces.Length];
+            var exit = new (int step, float x, float z)[pieces.Length];
+            var down = new (int step, float x, float z, string region)[pieces.Length];
+            var returned = new int[pieces.Length];
+            var belowInside = new int[pieces.Length];
+            for (int i = 0; i < pieces.Length; ++i)
+            {
+                var piece = pieces[i] = i < 14 ? demo.Playback.Root.transform.GetChild(i) :
+                    demo.Playback.GetGroup(1).Root.transform.GetChild(i - 14);
+                var box = piece.GetComponent<BoxCollider>();
+                var body = bodies[i] = piece.GetComponent<Rigidbody>();
+                Check(body && box && box.center == Vector3.zero, "Expected a centered fragment box.");
+                radii[i] = Vector3.Scale(box.size, piece.lossyScale).magnitude * 0.5f;
+                previous[i] = body.isKinematic ? new Pose(piece.position, piece.rotation) : new Pose(body.position, body.rotation);
+                Check(Inside(previous[i].position) && previous[i].position.y > bounds.center.y &&
+                    float.IsFinite(radii[i]) && radii[i] > 0f, "Invalid launch over the floor.");
+                exit[i] = (-1, float.NaN, float.NaN);
+                down[i] = (-1, float.NaN, float.NaN, "none");
+                returned[i] = belowInside[i] = -1;
+            }
+            var wait = new WaitForFixedUpdate();
+            for (int step = 1; step <= 300; ++step)
+            {
+                yield return wait;
+                if (gpu != 0)
+                {
+                    AsyncGPUReadback.WaitAllRequests();
+                    Check(world.Ready && world.StepCount == start + step && world.ReadbackStep == world.StepCount,
+                        "Late pose during the rest sample.");
+                }
+                for (int i = 0; i < pieces.Length; ++i)
+                {
+                    Transform piece = pieces[i];
+                    var body = bodies[i];
+                    var pose = body.isKinematic ? new Pose(piece.position, piece.rotation) : new Pose(body.position, body.rotation);
+                    Vector3 a = previous[i].position, b = pose.position;
+                    Check(float.IsFinite(b.sqrMagnitude) && Mathf.Abs(Quaternion.Dot(pose.rotation, pose.rotation) - 1f) < 0.0001f,
+                        "Invalid pose during the rest sample.");
+                    bool inside = Inside(b);
+                    if (exit[i].step < 0 && !inside)
+                    {
+                        float t = Mathf.Min(ExitTime(a.x, b.x, low.x, high.x), ExitTime(a.z, b.z, low.z, high.z));
+                        Vector3 point = Vector3.Lerp(a, b, t);
+                        exit[i] = (step, point.x, point.z);
+                    }
+                    if (inside && exit[i].step >= 0 && returned[i] < 0) returned[i] = step;
+                    if (down[i].step < 0 && a.y >= bounds.center.y && b.y < bounds.center.y)
+                    {
+                        Vector3 point = Vector3.Lerp(a, b, (a.y - bounds.center.y) / (a.y - b.y));
+                        down[i] = (step, point.x, point.z, Classify(point, radii[i]));
+                    }
+                    if (inside && b.y < bounds.center.y && belowInside[i] < 0) belowInside[i] = step;
+                    if (step > 250)
+                    {
+                        travel[i] += Vector3.Distance(pose.position, previous[i].position);
+                        rotation[i] += Quaternion.Angle(pose.rotation, previous[i].rotation);
+                    }
+                    previous[i] = pose;
+                    if (step != 300) continue;
+                    Check(float.IsFinite(travel[i] + rotation[i]), "Invalid settled pose.");
+                    log.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "{0},{1},{2},{3},{4},{5:F6},{6:F6},{7:F6},{8:F6},{9:F6},{10:F6},{11},{12:F6},{13:F6},{14}," +
+                        "{15},{16:F6},{17:F6},{18},{19}",
+                        contacts, mode, chips, i < 14 ? "board" : "chip", i < 14 ? i : i - 14,
+                        1000f * travel[i], rotation[i], b.y, b.x, b.z, radii[i],
+                        exit[i].step, exit[i].x, exit[i].z, returned[i],
+                        down[i].step, down[i].x, down[i].z, down[i].region, belowInside[i]));
+                }
+            }
+            demo.ResetCrate();
+            Check(world.ActiveCount == 0 && !demo.IsBroken, "Failed to recycle the settled crate.");
         }
 
         private static double Elapsed(long start) => (Stopwatch.GetTimestamp() - start) * Milliseconds;
@@ -246,12 +386,13 @@ namespace Yu5h1Lib
             foreach (Transform child in root.transform)
             {
                 var box = child.GetComponent<BoxCollider>();
-                var size = box.size * 0.5f;
+                var scale = child.lossyScale;
+                var size = Vector3.Scale(box.size, new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z))) * 0.5f;
                 var extent = Mathf.Abs(child.right.y) * size.x + Mathf.Abs(child.up.y) * size.y +
                     Mathf.Abs(child.forward.y) * size.z;
                 Check(float.IsFinite(child.position.sqrMagnitude + extent), "Invalid pose.");
                 heights[offset++] = child.position.y;
-                min = Mathf.Min(min, child.position.y - extent);
+                min = Mathf.Min(min, child.TransformPoint(box.center).y - extent);
             }
             return min;
         }

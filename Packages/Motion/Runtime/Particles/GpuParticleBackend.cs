@@ -73,7 +73,7 @@ namespace Yu5h1Lib
         {
             public uint shape;
             public uint mask;
-            public uint padding0;
+            public uint settleOnPlate;
             public uint padding1;
             public Vector4 center;
             public Vector4 pointA;
@@ -312,7 +312,8 @@ namespace Yu5h1Lib
             if (_disposed || (_activeParticles.Count == 0 && _sleepingParticles.Count == 0))
                 return;
             UploadColliders(colliders, settings.interpolateColliders ? settings.substeps : 1,
-                settings.sweepPlateContacts, settings.interpolateColliders);
+                settings.sweepPlateContacts, settings.interpolateColliders,
+                settings.stabilizeRigidContacts && settings.settleOnStaticPlates);
             UploadMedia(media);
             float substep = deltaTime / settings.substeps;
             _shader.SetFloat("_Substep", substep);
@@ -795,7 +796,8 @@ namespace Yu5h1Lib
         ///   Pack sampled poses in substep order for one upload. A stationary scene shares one row.
         ///   Compute both ends in the current simulation frame, including on origin changes.
         /// </summary>
-        void UploadColliders(IReadOnlyList<ParticleColliderState> colliders, int substeps, bool sweep, bool interpolate)
+        void UploadColliders(IReadOnlyList<ParticleColliderState> colliders, int substeps, bool sweep, bool interpolate,
+            bool settleOnStaticPlates)
         {
             int count = colliders?.Count ?? 0;
             int rows = 1;
@@ -818,6 +820,8 @@ namespace Yu5h1Lib
                 {
                     shape = (uint)c.shape,
                     mask = c.mask,
+                    settleOnPlate = settleOnStaticPlates && !c.moving && c.shape == ParticleColliderShape.Box &&
+                        c.halfExtents.y < Mathf.Min(c.halfExtents.x, c.halfExtents.z) ? 1u : 0u,
                     center = new Vector4(center.x, center.y, center.z, c.radius),
                     pointA = c.pointA - _origin,
                     pointB = c.pointB - _origin,

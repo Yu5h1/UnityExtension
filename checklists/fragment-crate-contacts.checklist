@@ -1,0 +1,37 @@
+# 木箱 P2 與 P3 驗收
+
+Current round: `Packages/Motion/Documentation/FragmentCratePerformance.md#p2-與-p3-木箱驗收`.
+Needs: unity-editor
+
+2026-12-29，Unity 6000.6.0f1。獨立 Probe 和 KFC 副本分開驗證。Player 參數、重跑方式、樣本與限制見當輪報告。以下各步驟皆由本次自動化及輸出比對完成。
+
+- [x] **1. 預設與相容性**
+  Outcome: 新建木箱使用單一 FragmentEffect，粒子群共用場地，舊場景依原設定載入。
+  Checks:
+    - [x] **範例及求解器**
+      - Action: 執行 FragmentCrateTests、FragmentAuthoringTests、FragmentDataTests、FragmentSkinAuthoringTests、ParticleFragmentContactTests、ParticleMixedFragmentTests、ParticlePlateContactTests、ParticleSegmentContactTests、ParticleSolverCaseTests。進入 PlayMode 執行 FragmentPlaybackTests 及 FragmentSkinPlaybackTests。
+      - Expect: EditMode 192/192、PlayMode 21/21 通過。新場景保留 Rigidbody 預設。零木屑 Hybrid 不建立 GPU 世界，舊 Configure 關閉新設定。長力臂與板邊既有斷言通過。
+    - [x] **KFC 石門與平台**
+      - Action: 在 KFC 副本執行 A005FragmentTests、FragmentSceneTests、FragmentCrateTests，核對 A005、觸手 prefab、FragmentExplod(Sprite) 和觸手Data 雜湊。
+      - Expect: 10/10 通過，Start 進 A001 和兩輪 A005 皆成功。18 個目標沿用 Rigidbody2D，場景與三份關聯資產和工作目錄逐一相符。
+
+- [x] **2. 撞擊與落地**
+  Outcome: 分開記錄有限板面內的跨側、板外路徑及不確定探點。
+  Checks:
+    - [x] **抬板及下衝**
+      - Action: 使用新場景跑 lift 和 dive，每案五種配置各重播三次，核對每步姿勢與第 3 步遮罩。
+      - Expect: 兩案各 7,590 筆。每輪 70 個候選，P3 粒子組在 11 步內板內跨面皆為零。保留 Hybrid 原生木板和兩個邊界未定點。
+      - Observed: 首次抬板後重播候選從 70 變為 8 或 14。Rigidbody 復位後 Transform 仍沿用前一高度。
+      - Resolved: 同步地板與代理，標記瞬移並確認位置後再擊破。排除初測，所有重播初始姿勢及遮罩相符。
+    - [x] **靜止地板**
+      - Action: 分別執行 Raw、Settle、Legacy、P2、P3，逐步讀回 6 秒，核對出界、下穿位置與最後一秒路程。
+      - Expect: 512 片時兩種粒子配置超過 1 mm 的木屑數不高於 Legacy。新木箱 12 組均未出界，仍有移動的碎片照實列出。
+      - Observed: 原始 P3 的全粒子和 Hybrid 木屑分別有 505、509 片仍移動超過 1 mm，兩者各有 63 片在板外跨過中面。
+      - Resolved: 靜止板淺接觸沿用一般接觸，木箱粒子另加 0.35 阻尼。兩組分別降至 11、9 片。
+
+- [x] **3. 計時及回收**
+  Outcome: 比較同一正式 Player 下三種模式的一般幀和連續重播。
+  Checks:
+    - [x] **完整負載**
+      - Action: 三套設定各輪換三次起始順序。依報告執行 summarize_crate.py，確認日誌、幀編號、推力反應、容量和回收。
+      - Expect: 108 組次各 700 幀，54 張對照圖，所有組次的第二次推力可達全部木板與木屑，活動數回到 0。附上 36 列計時、105 列落地、60 列撞擊資料。

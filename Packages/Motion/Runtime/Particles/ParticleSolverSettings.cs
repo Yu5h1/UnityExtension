@@ -18,6 +18,8 @@ namespace Yu5h1Lib
         public bool stabilizeRigidContacts;
         [Tooltip("Sweep the finite local Y faces of thin box colliders. Use with collider interpolation for moving plates and stabilization for rigid groups.")]
         public bool sweepPlateContacts;
+        [Tooltip("With stabilization, keep ordinary shallow contacts on stationary thin boxes so loose fragments can settle. Moving boxes and deep impacts keep their protection.")]
+        public bool settleOnStaticPlates;
         public Vector3 gravity = new Vector3(0f, -9.81f, 0f);
         [Min(0f)]
         public float damping = 0f;

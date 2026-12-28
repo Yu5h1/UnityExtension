@@ -26,7 +26,14 @@
 ### 設定 Physics Particles
 
 1. 每片使用 MeshRenderer、MeshFilter、動態 Rigidbody 和一個置中的實心 BoxCollider。來源及片件用單位縮放。厚度必須小於另外兩邊，避免四點退化。由已烘焙的盒子取寬面四角內縮半厚度，粒子半徑為厚度的一半，每點分得四分之一質量。取樣在建立池時完成。
-2. 場景新增獨立的 **Fragment Particle World**，指定啟用中的方盒地板與容量，或呼叫 `Configure(capacity, floor)`。地板代理建立後跟隨 Transform，保留建立時的 BoxCollider 中心和尺寸。開啟 **Interpolate Colliders** 可在子步間插值連續移動的板，沒有完整 CCD。木箱使用靜態地板、8 子步、無實體連接段。
+2. 場景新增獨立的 **Fragment Particle World**，指定啟用的方盒地板與容量。地板代理跟隨 Transform，保留建立時的 BoxCollider 中心和尺寸。新建木箱範例使用 8 子步，不啟用實體連接段。舊場景要重現本輪設定，請在第一次準備前，於 **Fragment particle world** 套用以下設定，或呼叫 `Configure(capacity, floor, interpolateColliders: true, stabilizeRigidContacts: true, sweepPlateContacts: true, damping: 0.35f, settleOnStaticPlates: true)` 並確認傳回 `true`。
+   - **Interpolate Colliders** 在子步間更新移動板的位置與旋轉。
+   - **Stabilize Rigid Contacts**（P2）在形狀匹配後修正殘餘接觸與向內速度。
+   - **Sweep Plate Contacts**（P3）檢查高速相對移動是否穿過有限板面。地板的局部 Y 軸須為最薄方向。地板重借或瞬移時，先把 Rigidbody 與 Transform 同步至新姿勢，再呼叫 `MarkFloorTeleported()`，避免重設路徑產生碰撞。
+   - **Settle On Static Plates** 配合 P2，讓靜止地板的淺接觸保留摩擦與旋轉。判定範圍見[靜止板接觸](ParticlePhysics/ParticleSolver.md#靜止板接觸)。
+   - **Damping** 設為 `0.35`。這是木箱粒子的全程速度衰減，會改變飛行距離。舊場景沿用零阻尼。
+
+   設定套用到共用此場地的粒子群組。純 Rigidbody 和零木屑 Hybrid 在新場景不需要初始化 GPU。舊資料與原本的兩個或三個參數 `Configure` 呼叫預設關閉 P2、P3。多板夾擊與任意網格未提供完整連續碰撞保證。
 3. 在 **Fragment Effect → Motion** 選 **Physics Particles** → 指派 **Particle World**。場地須和表演在同一場景，播放期間保持啟用。所有載入場景的其他粒子來源、發射器、碰撞體、目標及體積都要明確指定自己的 ParticleWorld，包含稍後動態加入的元件。首次準備會拒絕現有的隱式綁定。裝置須支援 Compute Shader 和非同步讀回，準備失敗時查 `LastError`。
 4. 容量按保留中的片數計算。範例容量 700，三組木屑模板和主要木板全預熱共占 686 個群，最多同時播放 526 片。每個群保留四個粒子。回收會停放，丟棄群或卸載才釋放。重播會重置姿勢和速度，仍有求解器的暫存配置。
 

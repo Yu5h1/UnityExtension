@@ -59,6 +59,41 @@ namespace Yu5h1Lib.Tests
             .Select(go => go.GetComponent<FragmentEffect>()).Single(effect => effect);
 
         [Test]
+        public void LegacyWorldConfigurationLeavesTheNewContactOptionsOff()
+        {
+            var world = GameObjectUtility.Create<FragmentParticleWorld>();
+            try
+            {
+                var floor = world.gameObject.AddComponent<BoxCollider>();
+                Assert.That(world.InterpolateColliders || world.StabilizeRigidContacts || world.SweepPlateContacts, Is.False);
+                Assert.That(world.Configure(8, floor, true, true, true, 0.35f, true), Is.True);
+                foreach (float invalid in new[] { -1f, float.PositiveInfinity, float.NaN })
+                {
+                    Assert.That(world.Configure(8, floor, false, false, false, invalid), Is.False);
+                    Assert.That(world.Damping, Is.EqualTo(0.35f));
+                    Assert.That(world.SettleOnStaticPlates, Is.True);
+                }
+                Assert.That(world.Configure(8, floor, false, true, false), Is.True);
+                Assert.That(world.Damping, Is.Zero);
+                Assert.That(world.SettleOnStaticPlates, Is.False);
+                Assert.That(world.StabilizeRigidContacts && !world.SweepPlateContacts, Is.True);
+                Assert.That(world.Configure(8, floor, false, false, true), Is.True);
+                Assert.That(!world.StabilizeRigidContacts && world.SweepPlateContacts, Is.True);
+                Assert.That(world.Configure(8, floor, true), Is.True);
+                Assert.That(world.InterpolateColliders, Is.True);
+                Assert.That(world.StabilizeRigidContacts || world.SweepPlateContacts, Is.False);
+                Assert.That(world.Configure(8, floor), Is.True);
+                Assert.That(world.InterpolateColliders || world.StabilizeRigidContacts || world.SweepPlateContacts, Is.False);
+                world.MarkFloorTeleported();
+                Assert.That(world.Ready, Is.False);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(world.gameObject);
+            }
+        }
+
+        [Test]
         public void SavedSampleMatchesTheCutGeometryAndPreviewLeavesNoLiveCopies()
         {
             string previous = SceneManager.GetActiveScene().path;
@@ -141,7 +176,14 @@ namespace Yu5h1Lib.Tests
             var chips = effect.AdditionalGroups[0];
             Assert.That(chips.Enabled || chips.Optional || chips.OverrideLaunch || chips.OverrideLifetime, Is.False);
             Assert.That(chips.ParticleWorld, Is.SameAs(effect.ParticleWorld));
-            Assert.That(effect.ParticleWorld.Capacity, Is.EqualTo(700));
+            Assert.That(effect.Motion, Is.EqualTo(FragmentMotion.Physics3D));
+            var world = effect.ParticleWorld;
+            Assert.That(world.Capacity, Is.EqualTo(700));
+            Assert.That(world.Damping, Is.EqualTo(0.35f));
+            Assert.That(world.SettleOnStaticPlates, Is.True);
+            Assert.That(world.Floor, Is.SameAs(effect.gameObject.scene.GetRootGameObjects()
+                .Single(go => go != effect.gameObject && go.TryGetComponent<BoxCollider>(out _)).GetComponent<BoxCollider>()));
+            Assert.That(world.InterpolateColliders && world.StabilizeRigidContacts && world.SweepPlateContacts, Is.True);
             Assert.That(FragmentCrateDemo.DebrisCounts, Is.EqualTo(new[] { 0, 32, 128, 512 }));
             using var serialized = new SerializedObject(crate);
             var sets = serialized.FindProperty("_sets");
@@ -242,6 +284,7 @@ namespace Yu5h1Lib.Tests
             var chips = effect.AdditionalGroups.Single();
             var world = effect.ParticleWorld;
             crate.ShowControls = false;
+            Assert.That(crate.Mode, Is.EqualTo(FragmentCrateMode.Rigidbody));
             int plays = 0, recycled = 0, completed = 0, damages = 0, breaks = 0;
             int lastPlayed = 0, lastRecycled = 0;
             effect.OnPlay.AddListener(id => { plays++; lastPlayed = id; });
@@ -371,7 +414,33 @@ namespace Yu5h1Lib.Tests
                 Debug.Log($"{Progress()} PASS");
             }
             if (gpu)
+            {
                 Assert.That(world.ReservedCount, Is.EqualTo(14 + 32 + 128 + 512));
+                CheckPreparedWorld(world, crate.GetComponent<BoxCollider>());
+            }
+        }
+
+        /// <summary>Read the actual solver's serialized settings without adding a particle assembly dependency.</summary>
+        private static void CheckPreparedWorld(FragmentParticleWorld world, BoxCollider otherFloor)
+        {
+            var floor = world.Floor;
+            Assert.That(world.Configure(1, otherFloor), Is.False);
+            Assert.That(world.Configure(1, otherFloor, false, false, false), Is.False);
+            Assert.That(world.LastError, Is.Not.Empty);
+            Assert.That(world.Ready, Is.True);
+            Assert.That(world.Capacity, Is.EqualTo(700));
+            Assert.That(world.Floor, Is.SameAs(floor));
+            Assert.That(world.InterpolateColliders && world.StabilizeRigidContacts && world.SweepPlateContacts, Is.True);
+            Assert.That(world.TryGetComponentInChildren(out MonoBehaviour solver, true), Is.True);
+            using var serialized = new SerializedObject(solver);
+            var settings = serialized.FindProperty("_settings");
+            Assert.That(settings.FindPropertyRelative("substeps").intValue, Is.EqualTo(8));
+            Assert.That(settings.FindPropertyRelative("interpolateColliders").boolValue, Is.True);
+            Assert.That(settings.FindPropertyRelative("stabilizeRigidContacts").boolValue, Is.True);
+            Assert.That(settings.FindPropertyRelative("sweepPlateContacts").boolValue, Is.True);
+            Assert.That(settings.FindPropertyRelative("damping").floatValue, Is.EqualTo(0.35f));
+            Assert.That(settings.FindPropertyRelative("settleOnStaticPlates").boolValue, Is.True);
+            world.MarkFloorTeleported();
         }
 
         /// <summary>Translation and rotation of an intact crate cannot increase distances between board centres.</summary>
@@ -471,6 +540,13 @@ namespace Yu5h1Lib.Tests
             Assert.That(plays, Is.EqualTo(3));
             crate.ResetCrate();
             Assert.That(effect.ActiveCount, Is.Zero);
+            Assert.That(crate.Select(FragmentCrateMode.Hybrid, 0), Is.True, crate.LastError);
+            Assert.That(crate.PrepareComparison(), Is.True, crate.LastError);
+            Assert.That(crate.Strike(), Is.True, crate.LastError);
+            Assert.That(crate.Playback.PieceCount, Is.EqualTo(14));
+            Assert.That(effect.ParticleWorld.Ready, Is.False);
+            Assert.That(effect.ParticleWorld.TryGetComponentInChildren<MonoBehaviour>(out _, true), Is.False);
+            crate.ResetCrate();
             CheckLegacyLoad(effect);
         }
 

@@ -240,7 +240,8 @@ namespace Yu5h1Lib.EditorExtension
             rim.transform.position = new Vector3(2.8f, 2.5f, 1.1f);
             var world = GameObjectUtility.Create<FragmentParticleWorld>();
             world.name = "Fragment particle world";
-            if (!world.Configure(700, floor.GetComponent<BoxCollider>()))
+            if (!world.Configure(700, floor.GetComponent<BoxCollider>(), interpolateColliders: true,
+                stabilizeRigidContacts: true, sweepPlateContacts: true, damping: 0.35f, settleOnStaticPlates: true))
                 throw new InvalidOperationException(world.LastError);
             return world;
         }

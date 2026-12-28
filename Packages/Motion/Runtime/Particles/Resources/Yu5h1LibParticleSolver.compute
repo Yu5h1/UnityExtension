@@ -56,7 +56,7 @@ struct Collider
 {
     uint shape;
     uint mask;
-    uint padding0;
+    uint settleOnPlate;
     uint padding1;
     float4 center;
     float4 pointA;
@@ -481,6 +481,10 @@ bool SweepPlate(float3 start, float3 end, uint k, Collider box, float radius,
     float side = a.y < 0.0 ? -1.0 : 1.0;
     float from = abs(a.y);
     float to = side * b.y;
+    // Ordinary face contact preserves torque and friction. Only share a sweep on a
+    // stationary plate if the centre actually enters or passes through the slab.
+    if (box.settleOnPlate != 0u && to >= h.y)
+        return false;
     if (from < h.y - 1e-6 || to >= h.y + radius || from <= to)
         return false;
     float lo = saturate((from - h.y - radius) / (from - to));
@@ -783,6 +787,10 @@ void StabilizeRigidContacts(uint3 id : SV_DispatchThreadID)
                 float depth;
                 if (ShapeContact(_Position[i].xyz, c, meta.radius, closest, n, depth) && depth > deepest)
                 {
+                    // Leave shallow residuals to the next ordinary contact. Replacing
+                    // every member's velocity here sustains sliding on a resting face.
+                    if (c.settleOnPlate != 0u && depth < 0.25 * meta.radius)
+                        continue;
                     normal = n;
                     deepest = depth;
                 }
