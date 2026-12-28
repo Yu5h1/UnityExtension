@@ -21,6 +21,45 @@ namespace Yu5h1Lib.Tests
             }
         }
 
+        private sealed class GridSource : MonoBehaviour, IFragmentSurface
+        {
+            public Component Raw => this;
+            public bool NeedsElementName => true;
+            public System.Func<int, IFragmentLayer> CreateLayer => throw new System.InvalidOperationException();
+            public bool Validate(out string error) { error = null; return true; }
+            public bool Resolve(string name, out string error) => throw new System.InvalidOperationException();
+        }
+
+        [Test]
+        public void BakeGridSavesNormalizedLayoutWithoutAccessingALivePanel()
+        {
+            string id = AssetDatabase.CreateFolder("Assets", "Grid_" + System.Guid.NewGuid().ToString("N"));
+            _folder = AssetDatabase.GUIDToAssetPath(id);
+            var host = Target(false);
+            var source = host.AddComponent<GridSource>();
+            string path = _folder + "/Grid.asset";
+            var size = new Vector2Int(4, 2);
+            var data = FragmentEffectEditor.BakeGrid(source, size, path, null);
+            int version = data.Version;
+            Assert.IsTrue(data.IsSurface && data.Supports(FragmentMotion.Procedural));
+            Assert.IsFalse(data.Supports(FragmentMotion.Physics3D));
+            Assert.AreEqual(new Rect(0.75f, 0.5f, 0.25f, 0.5f), data.GetCell(7));
+            Assert.AreEqual(version, FragmentEffectEditor.BakeGrid(source, size, path, data).Version);
+            Assert.Throws<System.InvalidOperationException>(() => FragmentEffectEditor.BakeGrid(source, size, path, null));
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => data.ConfigureSurface(source, 0, 2));
+            Assert.AreEqual(version, data.Version);
+            FragmentEffectEditor.BakeGrid(source, Vector2Int.one, path, data);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            var effect = host.GetComponent<FragmentEffect>();
+            effect.Configure(source, AssetDatabase.LoadAssetAtPath<FragmentData>(path), FragmentMotion.Procedural);
+            Assert.AreEqual(1, effect.Data.PieceCount);
+            Assert.AreEqual(version + 1, effect.Data.Version);
+            Assert.IsNotEmpty(FragmentRecipeCheck.Check(effect));
+            effect.ElementName = "badge";
+            Assert.IsNull(FragmentRecipeCheck.Check(effect));
+            Assert.IsNull(FragmentEffectEditor.ValidatePreview(effect));
+        }
+
         private readonly List<GameObject> _objects = new();
         private string _folder;
 

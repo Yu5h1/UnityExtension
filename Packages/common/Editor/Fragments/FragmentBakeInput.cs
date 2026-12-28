@@ -19,6 +19,9 @@ namespace Yu5h1Lib.EditorExtension
         internal readonly Dictionary<Object, string> Embedded = new Dictionary<Object, string>();
         internal readonly string Fingerprint;
         internal readonly FragmentMotion Motion;
+        private readonly Mesh skinSource;
+
+        internal FragmentSkinMap BuildSkinMap() => skinSource ? FragmentSkinMap.Create(skinSource, root) : null;
 
         internal bool UsesGeneratedAssets(Object[] generated) =>
             Array.Exists(generated, item => item && references.ContainsKey(item));
@@ -51,6 +54,13 @@ namespace Yu5h1Lib.EditorExtension
             var first = root.transform.GetChild(0);
             Motion = first.TryGetComponent<Rigidbody2D>(out _) ? FragmentMotion.Physics2D :
                 first.TryGetComponent<Rigidbody>(out _) ? FragmentMotion.Physics3D : FragmentMotion.Procedural;
+            if (ops.Raw is SkinnedMeshRenderer skin)
+            {
+                if (Motion != FragmentMotion.Procedural)
+                    throw new ArgumentException(FragmentSkinMap.MotionError, nameof(root));
+                skinSource = skin.sharedMesh;
+                signature.Append("|skin:1");
+            }
 
             foreach (Transform piece in root.transform)
             {

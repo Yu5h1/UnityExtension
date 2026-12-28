@@ -8,17 +8,19 @@ namespace Yu5h1Lib
     {
         private readonly FragmentPool pool;
         private readonly FragmentPiece[] pieces;
+        private readonly FragmentSurfaceMotion surface;
         private AnimationCurve curve;
         private float elapsed, duration, fade;
         private bool hold;
 
         internal GameObject Root { get; }
         internal bool Cold { get; set; }
-        internal int Count => pieces.Length;
+        internal int Count => surface?.Count ?? pieces.Length;
         internal bool Intact
         {
             get
             {
+                if (surface != null) return Root && surface.Intact;
                 if (!Root || Root.transform.childCount != Count ||
                     (pool.Motion == FragmentMotion.PhysicsParticles && (!pool.World || !pool.World.Ready))) return false;
                 foreach (var piece in pieces)
@@ -27,16 +29,27 @@ namespace Yu5h1Lib
             }
         }
 
-        internal FragmentGroup(FragmentPool pool, GameObject template)
+        internal FragmentGroup(FragmentPool pool, FragmentData data, System.Func<int, IFragmentLayer> createLayer)
         {
             this.pool = pool;
-            Root = UnityEngine.Object.Instantiate(template, pool.Stage.Parking, false);
+            if (data.IsSurface)
+            {
+                Root = new GameObject("UI fragment group");
+                Root.transform.SetParent(pool.Stage.Parking, false);
+            }
+            else Root = UnityEngine.Object.Instantiate(data.Template, pool.Stage.Parking, false);
             Root.SetActive(false);
             try
             {
+                if (data.IsSurface)
+                {
+                    pieces = System.Array.Empty<FragmentPiece>();
+                    surface = new FragmentSurfaceMotion(data, createLayer);
+                    return;
+                }
                 pieces = new FragmentPiece[Root.transform.childCount];
                 for (int i = 0; i < Count; i++)
-                    pieces[i] = new FragmentPiece(Root.transform.GetChild(i), pool.Motion, pool.World);
+                    pieces[i] = new FragmentPiece(Root.transform.GetChild(i), pool.Motion, pool.World, data.SkinMap, i);
             }
             catch
             {
@@ -54,8 +67,10 @@ namespace Yu5h1Lib
             return count;
         }
 
-        internal void Stage(in FragmentPlaybackSettings settings, FragmentHit hit, FragmentSourceSnapshot snapshot)
+        internal bool Stage(in FragmentPlaybackSettings settings, FragmentHit hit, FragmentSourceSnapshot snapshot,
+            IFragmentSurface source, FragmentSkinPose pose, out string error)
         {
+            error = null;
             elapsed = 0f;
             duration = settings.Duration;
             fade = Mathf.Min(duration, settings.Fade);
@@ -63,15 +78,18 @@ namespace Yu5h1Lib
             hold = settings.Hold;
             var root = Root.transform;
             root.SetParent(pool.Stage.transform, false);
+            if (surface != null) return surface.Stage(source, settings, hit, out error);
             root.SetPositionAndRotation(snapshot.Position, snapshot.Rotation);
             root.localScale = snapshot.Scale;
             for (int i = 0; i < Count; i++)
-                pieces[i].Stage(snapshot, settings, hit, i);
+                pieces[i].Stage(snapshot, settings, hit, i, pose);
+            return true;
         }
 
         internal void Begin()
         {
             Root.SetActive(true);
+            surface?.Begin();
             foreach (var piece in pieces) piece.Begin();
         }
 
@@ -85,6 +103,7 @@ namespace Yu5h1Lib
                 float t = Mathf.Clamp01((elapsed - duration + fade) / fade);
                 opacity = 1f - Mathf.Clamp01(curve == null || curve.length == 0 ? t : curve.Evaluate(t));
             }
+            surface?.Tick(elapsed, opacity);
             foreach (var piece in pieces) piece.Tick(elapsed, opacity);
             return !hold && elapsed >= duration;
         }
@@ -96,6 +115,7 @@ namespace Yu5h1Lib
             try
             {
                 if (discard || !Intact || !pool.Stage.Parking) return;
+                surface?.Stop();
                 foreach (var piece in pieces) piece.Stop();
                 Root.SetActive(false);
                 Root.transform.SetParent(pool.Stage.Parking, false);
@@ -106,6 +126,7 @@ namespace Yu5h1Lib
 
         internal void Dispose()
         {
+            surface?.Dispose();
             if (pieces != null)
                 foreach (var piece in pieces) piece?.Dispose();
             if (!Root) return;

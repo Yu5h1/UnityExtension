@@ -17,6 +17,7 @@ namespace Yu5h1Lib
         private readonly Sprite image;
         private readonly MeshFilter filter;
         private readonly Mesh mesh;
+        private readonly FragmentSkinPiece skin;
         private readonly Material[] materials;
         private readonly int[] colorIds;
         private readonly Color[] colors;
@@ -43,7 +44,8 @@ namespace Yu5h1Lib
             }
         }
 
-        internal FragmentPiece(Transform piece, FragmentMotion mode, FragmentParticleWorld world)
+        internal FragmentPiece(Transform piece, FragmentMotion mode, FragmentParticleWorld world,
+            FragmentSkinMap map, int index)
         {
             this.mode = mode;
             transform = piece;
@@ -64,6 +66,7 @@ namespace Yu5h1Lib
             else
             {
                 filter = piece.GetComponent<MeshFilter>();
+                if (map != null) skin = new FragmentSkinPiece(filter, map, index);
                 mesh = filter.sharedMesh;
                 block = new MaterialPropertyBlock();
                 colors = new Color[materials.Length];
@@ -84,7 +87,8 @@ namespace Yu5h1Lib
             motion.Stop();
         }
 
-        internal void Stage(FragmentSourceSnapshot snapshot, in FragmentPlaybackSettings settings, FragmentHit hit, int index)
+        internal void Stage(FragmentSourceSnapshot snapshot, in FragmentPlaybackSettings settings, FragmentHit hit,
+            int index, FragmentSkinPose pose)
         {
             transform.SetLocalPositionAndRotation(position, rotation);
             transform.localScale = scale;
@@ -98,6 +102,7 @@ namespace Yu5h1Lib
                 if (sprite.sprite != image) sprite.sprite = image;
             }
             else if (filter.sharedMesh != mesh) filter.sharedMesh = mesh;
+            skin?.Apply(pose);
             renderer.GetSharedMaterials(current);
             bool changed = current.Count != materials.Length;
             for (int i = 0; !changed && i < materials.Length; i++) changed = current[i] != materials[i];
@@ -121,7 +126,11 @@ namespace Yu5h1Lib
             return true;
         }
 
-        internal void Dispose() => (motion as System.IDisposable)?.Dispose();
+        internal void Dispose()
+        {
+            skin?.Dispose();
+            (motion as System.IDisposable)?.Dispose();
+        }
 
         internal void Tick(float elapsed, float alpha)
         {

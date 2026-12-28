@@ -25,6 +25,92 @@ namespace Yu5h1Lib.Tests
             public IAdapter adapter { get; set; }
         }
 
+        private sealed class Surface : MonoBehaviour, IFragmentSurface
+        {
+            public Component Raw => this;
+            public bool NeedsElementName => true;
+            public Func<int, IFragmentLayer> CreateLayer => count => new Layer();
+            internal bool Ready = true;
+            internal int Starts, Stages, Stops, Reject;
+            public bool Validate(out string error) { error = null; return true; }
+            public bool Resolve(string elementName, out string error)
+            {
+                error = Ready && elementName == "badge" ? null : "Missing element";
+                return error == null;
+            }
+
+            private sealed class Layer : IFragmentLayer
+            {
+                private Surface owner;
+                public bool Alive => owner && owner.Ready;
+                public bool Stage(IFragmentSurface source, Rect[] cells, out string error)
+                {
+                    owner = (Surface)source;
+                    error = ++owner.Stages == owner.Reject ? "Host changed" : null;
+                    return error == null;
+                }
+                public void Begin() => ++owner.Starts;
+                public void SetPiece(int index, Vector2 offset, float angle, float opacity) { }
+                public void Stop()
+                {
+                    if (owner) ++owner.Stops;
+                    owner = null;
+                }
+                public void Dispose() => Stop();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SurfaceStagesAllBeforeCommitAndDropsLostPanelsEvenWhilePaused()
+        {
+            var source = effect.gameObject.AddComponent<Surface>();
+            data.ConfigureSurface(source, 2, 3);
+            effect.Configure(source, data, FragmentMotion.Procedural);
+            effect.AdditionalGroups = new[] { new FragmentGroupSettings { Data = data, Motion = FragmentMotion.Procedural } };
+            effect.SetPool(1, 1, 1, 0);
+            int commits = 0;
+            var ends = new List<FragmentEnd>();
+            effect.OnRecycled.AddListener((_, end) => ends.Add(end));
+            Assert.IsFalse(effect.TryPlay(hit, out _, () => ++commits));
+            effect.ElementName = "badge";
+            source.Reject = 2;
+            Assert.IsFalse(effect.TryPlay(hit, out _, () => ++commits));
+            Assert.AreEqual(0, commits + source.Starts + ends.Count);
+            Assert.AreEqual(2, source.Stops);
+            Assert.AreEqual(0, effect.GetActiveCount(0) + effect.GetActiveCount(1));
+            Time.timeScale = 0;
+            effect.Hold = false;
+            effect.Duration = 0;
+            effect.UnscaledUI = false;
+            Assert.IsTrue(effect.TryPlay(hit, out var first, () => ++commits), effect.LastError);
+            Assert.AreEqual(12, first.PieceCount);
+            Assert.AreEqual(2, first.ActiveGroupCount);
+            Assert.AreEqual(0, first.Push(Vector3.right));
+            yield return null;
+            Assert.IsTrue(first.IsActive);
+            source.Ready = false;
+            yield return null;
+            yield return null;
+            Assert.IsFalse(first.IsActive);
+            Assert.IsFalse(effect.TryPlay(hit, out _));
+            source.Ready = true;
+            effect.UnscaledUI = true;
+            Assert.IsTrue(effect.TryPlay(hit, out var next, () => ++commits), effect.LastError);
+            Assert.IsFalse(first.Cancel());
+            yield return null;
+            yield return null;
+            Assert.IsFalse(next.IsActive);
+            CollectionAssert.AreEqual(new[] { FragmentEnd.Cancelled, FragmentEnd.Completed }, ends);
+            Assert.AreEqual(2, commits);
+            Assert.AreEqual(4, source.Starts);
+            Assert.AreEqual(6, source.Stops);
+            int starts = 0;
+            effect.OnPlay.AddListener(_ => ++starts);
+            Assert.IsFalse(effect.TryPlay(hit, out _, () => source.Ready = false));
+            Assert.AreEqual(0, starts + effect.GetActiveCount(0) + effect.GetActiveCount(1));
+            Assert.AreEqual(2, ends.Count);
+        }
+
         [SetUp]
         public void SetUp()
         {

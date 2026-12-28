@@ -31,6 +31,7 @@ namespace Yu5h1Lib.EditorExtension
             if (data && input.UsesGeneratedAssets(data.generatedObjects))
                 throw new ArgumentException("The recipe refers to its own output. Assign the original pre-cut geometry and materials.");
             if (Matches(data, source, input, out _)) return data;
+            var skinMap = input.BuildSkinMap();
             bool createPrefab = prefabPath.IsEmpty();
             if (createPrefab)
                 prefabPath = AssetDatabase.GenerateUniqueAssetPath(assetPath.Substring(0, assetPath.Length - 6) + ".Fragments.prefab");
@@ -38,7 +39,7 @@ namespace Yu5h1Lib.EditorExtension
             var template = input.BuildTemplate(Path.GetFileNameWithoutExtension(prefabPath));
             try
             {
-                return Save(source, input, template, data, assetPath, prefabPath, createPrefab);
+                return Save(source, input, template, data, assetPath, prefabPath, createPrefab, skinMap);
             }
             finally
             {
@@ -150,7 +151,7 @@ namespace Yu5h1Lib.EditorExtension
         }
 
         private static FragmentData Save(Component source, FragmentBakeInput input, GameObject template,
-            FragmentData data, string path, string prefabPath, bool createPrefab)
+            FragmentData data, string path, string prefabPath, bool createPrefab, FragmentSkinMap skinMap)
         {
             bool createData = !data;
             if (createData) data = ScriptableObject.CreateInstance<FragmentData>();
@@ -214,7 +215,7 @@ namespace Yu5h1Lib.EditorExtension
                 if (!saved || !prefab)
                     throw new InvalidOperationException($"Could not save fragment template at '{prefabPath}'.");
 
-                data.Configure(source, prefab);
+                data.Configure(source, prefab, skinMap);
                 data.ownerGuid = AssetDatabase.AssetPathToGUID(path);
                 data.prefabGuid = AssetDatabase.AssetPathToGUID(prefabPath);
                 data.inputFingerprint = input.Fingerprint;

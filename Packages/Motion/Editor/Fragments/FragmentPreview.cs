@@ -30,6 +30,7 @@ namespace Yu5h1Lib.EditorExtension
 
         private readonly PreviewRenderUtility _view;
         private readonly List<Group> _groups = new();
+        private readonly List<FragmentSkinPiece> _skins = new();
         private bool _planar = true;
         private float _duration;
         private Bounds _bounds;
@@ -40,7 +41,8 @@ namespace Yu5h1Lib.EditorExtension
 
         public FragmentPreview(FragmentEffect effect, int seed)
         {
-            var snapshot = FragmentSourceSnapshot.Capture(FragmentSourceResolver.Resolve(effect.Source));
+            var adapter = FragmentSourceResolver.Resolve(effect.Source);
+            var snapshot = FragmentSourceSnapshot.Capture(adapter);
             _view = new PreviewRenderUtility();
             try
             {
@@ -48,10 +50,13 @@ namespace Yu5h1Lib.EditorExtension
                 _view.AddSingleGO(Root.gameObject);
                 Root.rotation = snapshot.Rotation;
                 Root.localScale = snapshot.Scale;
+                var skin = adapter.Raw as SkinnedMeshRenderer;
+                using var pose = skin ? new FragmentSkinPose(skin) : null;
+                pose?.Capture(skin);
                 foreach (var recipe in FragmentRecipeCheck.Groups(effect))
                 {
                     var settings = new FragmentPlaybackSettings(effect, recipe.Settings);
-                    AddGroup(recipe.Data.Template.transform, recipe.Motion, snapshot, settings,
+                    AddGroup(recipe.Data, pose, recipe.Motion, snapshot, settings,
                         recipe.Settings?.OverrideLaunch == true ? settings.Seed : seed);
                 }
                 Frame();
@@ -63,9 +68,10 @@ namespace Yu5h1Lib.EditorExtension
             }
         }
 
-        private void AddGroup(Transform template, FragmentMotion motion, FragmentSourceSnapshot snapshot,
+        private void AddGroup(FragmentData data, FragmentSkinPose pose, FragmentMotion motion, FragmentSourceSnapshot snapshot,
             FragmentPlaybackSettings settings, int seed)
         {
+            var template = data.Template.transform;
             bool planar = motion == FragmentMotion.Physics2D ||
                 motion == FragmentMotion.Procedural && template.GetChild(0).TryGetComponent<Rigidbody2D>(out _);
             _planar &= planar;
@@ -78,6 +84,12 @@ namespace Yu5h1Lib.EditorExtension
                 var copy = visual.transform;
                 copy.SetLocalPositionAndRotation(original.localPosition, original.localRotation);
                 copy.localScale = original.localScale;
+                if (pose != null)
+                {
+                    var skinPiece = new FragmentSkinPiece(copy.GetComponent<MeshFilter>(), data.SkinMap, i);
+                    _skins.Add(skinPiece);
+                    skinPiece.Apply(pose);
+                }
                 pieces[i] = new Piece { Visual = visual, Position = copy.position, Rotation = copy.rotation };
                 if (_groups.Count == 0 && i == 0)
                     _bounds = visual.bounds;
@@ -219,6 +231,8 @@ namespace Yu5h1Lib.EditorExtension
         public void Dispose()
         {
             Playing = false;
+            foreach (var skin in _skins) skin.Dispose();
+            _skins.Clear();
             _view.Cleanup();
         }
     }

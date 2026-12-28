@@ -36,9 +36,23 @@ namespace Yu5h1Lib.EditorExtension
         {
             if (!effect) return null;
             List<string> issues = null;
+            var surface = FragmentSourceResolver.Resolve(effect.Source) as IFragmentSurface;
+            if (surface?.NeedsElementName == true && string.IsNullOrWhiteSpace(effect.ElementName))
+                return "Assign the name of one image element in this document.";
             foreach (var group in Groups(effect))
             {
-                if (!group.Root) continue;
+                if (surface != null)
+                {
+                    if (!group.Data || !group.Data.IsSurface || !group.Data.Supports(group.Motion))
+                        (issues ??= new()).Add($"{group.Label} — Choose a baked UI grid and procedural motion.");
+                    continue;
+                }
+                if (!group.Root)
+                {
+                    if (group.Data && group.Data.SkinMap != null && FragmentBaker.GeneratedAssets(group.Data).Length > 0)
+                        (issues ??= new()).Add($"{group.Label} — Reassign the original pre-cut skin group.");
+                    continue;
+                }
                 if (FragmentBaker.IsStale(group.Data, effect.Source, group.Root, out string reason))
                     (issues ??= new()).Add($"{group.Label} — {reason}");
             }

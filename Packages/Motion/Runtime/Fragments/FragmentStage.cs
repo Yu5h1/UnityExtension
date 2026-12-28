@@ -13,25 +13,27 @@ namespace Yu5h1Lib
         internal readonly Recycler<FragmentGroup> Groups;
         internal readonly FragmentMotion Motion;
         internal readonly FragmentParticleWorld World;
-        private readonly GameObject template;
+        private readonly FragmentData data;
+        private readonly System.Func<int, IFragmentLayer> createLayer;
         private readonly int bodies;
         internal int Bodies => bodies;
         internal readonly bool Reclaimable;
         private bool retired;
 
         internal FragmentPool(FragmentStage stage, FragmentData data, FragmentMotion motion, FragmentParticleWorld world,
-            bool reclaimable)
+            bool reclaimable, IFragmentSurface surface)
         {
             Stage = stage;
             Motion = motion;
             World = world;
             Reclaimable = reclaimable;
-            template = data.Template;
+            this.data = data;
+            createLayer = surface?.CreateLayer;
             bodies = motion == FragmentMotion.Procedural ? 0 : data.PieceCount;
             Groups = new Recycler<FragmentGroup>(this, Create, group => group.Dispose()) { MaxAvailable = 0 };
         }
 
-        private FragmentGroup Create() => new(this, template);
+        private FragmentGroup Create() => new(this, data, createLayer);
 
         private bool HasSpace(int groups) => Motion != FragmentMotion.PhysicsParticles ||
             World && World.Ready && groups <= (World.Capacity - World.ReservedCount) / bodies;
@@ -85,8 +87,8 @@ namespace Yu5h1Lib
     internal sealed class FragmentStage : MonoBehaviour
     {
         private static readonly Dictionary<Scene, FragmentStage> stages = new();
-        private readonly Dictionary<(FragmentData, int, FragmentMotion, FragmentParticleWorld, int, bool), FragmentPool> pools = new();
-        private readonly List<(FragmentData, int, FragmentMotion, FragmentParticleWorld, int, bool)> expired = new();
+        private readonly Dictionary<(FragmentData, int, FragmentMotion, FragmentParticleWorld, int, bool, System.Type), FragmentPool> pools = new();
+        private readonly List<(FragmentData, int, FragmentMotion, FragmentParticleWorld, int, bool, System.Type)> expired = new();
         private readonly List<FragmentPerformance> active = new();
         private readonly List<(FragmentPerformance play, int id)> pending = new();
         private bool closing;
@@ -97,7 +99,7 @@ namespace Yu5h1Lib
         private static void Initialize() => stages.Clear();
 
         internal static FragmentPool Get(Scene scene, FragmentData data, FragmentMotion motion, FragmentParticleWorld world,
-            int slot, bool optional)
+            int slot, bool optional, IFragmentSurface surface)
         {
             if (!stages.TryGetValue(scene, out var stage) || !stage)
             {
@@ -113,11 +115,11 @@ namespace Yu5h1Lib
             if (stage.closing) return null;
             // Keep optional GPU caches distinct so a failed bind cannot change another pool's priority.
             bool reclaimable = optional && motion == FragmentMotion.PhysicsParticles;
-            var key = (data, data.Version, motion, world, slot, reclaimable);
+            var key = (data, data.Version, motion, world, slot, reclaimable, surface?.GetType());
             if (!stage.pools.TryGetValue(key, out var pool))
             {
                 stage.Prune(data);
-                pool = new FragmentPool(stage, data, motion, world, reclaimable);
+                pool = new FragmentPool(stage, data, motion, world, reclaimable, surface);
                 stage.pools.Add(key, pool);
             }
             return pool;
@@ -164,7 +166,7 @@ namespace Yu5h1Lib
             pending.Clear();
             foreach (var play in active) pending.Add((play, play.Id));
             foreach (var (play, id) in pending)
-                if (play.Matches(id)) play.Tick(Time.deltaTime);
+                if (play.Matches(id)) play.Tick(play.Unscaled ? Time.unscaledDeltaTime : Time.deltaTime);
             pending.Clear();
         }
 

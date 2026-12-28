@@ -19,6 +19,7 @@ namespace Yu5h1Lib
         internal int ActiveCount { get; private set; }
         internal int PieceCount { get; private set; }
         internal bool Busy => Id != 0 || finishing;
+        internal bool Unscaled { get; private set; }
         internal bool Matches(int id) => id != 0 && Id == id;
 
         internal FragmentGroup GroupAt(int index) => (uint)index < (uint)groups.Length ? groups[index] : null;
@@ -51,15 +52,32 @@ namespace Yu5h1Lib
             return true;
         }
 
-        internal FragmentPlayback Begin(FragmentEffect effect, FragmentSlot[] slots, FragmentHit hit,
-            FragmentSourceSnapshot snapshot, Action commit)
+        internal bool Stage(FragmentSlot[] slots, FragmentHit hit, FragmentSourceSnapshot snapshot,
+            IFragmentSurface source, FragmentSkinPose pose, out string error)
         {
+            error = null;
             stage = slots[0].Pool.Stage;
             for (int i = 0; i < groups.Length; ++i)
-                groups[i]?.Stage(slots[i].Settings, hit, snapshot);
+                if (groups[i] != null && !groups[i].Stage(slots[i].Settings, hit, snapshot, source, pose, out error))
+                    return false;
+            return true;
+        }
+
+        internal bool LayersAlive
+        {
+            get
+            {
+                foreach (var group in groups)
+                    if (group != null && !group.Intact) return false;
+                return true;
+            }
+        }
+
+        internal FragmentPlayback Begin(FragmentEffect effect, bool unscaled)
+        {
+            Unscaled = unscaled;
             completed = effect.OnComplete;
             recycled = effect.OnRecycled;
-            commit?.Invoke();
             foreach (var group in groups) group?.Begin();
             if (++generation == 0) ++generation;
             Id = generation;

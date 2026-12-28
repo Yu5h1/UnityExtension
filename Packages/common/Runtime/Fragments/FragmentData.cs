@@ -15,6 +15,9 @@ namespace Yu5h1Lib
         [SerializeField, HideInInspector] private string _sourceType;
         [SerializeField, HideInInspector] private SpriteDrawMode _drawMode;
         [SerializeField, HideInInspector] private Vector2 _spriteSize;
+        [SerializeField, HideInInspector] private FragmentSkinMap _skinMap;
+        [SerializeField, HideInInspector] private Rect[] _cells;
+        [SerializeField, HideInInspector] private Vector2Int _grid;
 
 #if UNITY_EDITOR
         [SerializeField, HideInInspector] internal string ownerGuid;
@@ -28,12 +31,44 @@ namespace Yu5h1Lib
         public int PieceCount => _pieceCount;
         public int Version => _version;
         public Object SourceAsset => _sourceAsset;
+        public FragmentSkinMap SkinMap => _sourceType == typeof(SkinnedMeshRenderer).FullName ? _skinMap : null;
+        public bool IsSurface => _cells is { Length: > 0 };
+        public Vector2Int Grid => _grid;
+        public Rect GetCell(int index) => _cells[index];
+
+        /// <summary>Stores a reusable UI layout independent of any texture, panel instance or rectangle size.</summary>
+        public void ConfigureSurface(Component source, int columns, int rows)
+        {
+            if (FragmentSourceResolver.Resolve(source) is not IFragmentSurface surface || !surface.Raw)
+                throw new ArgumentException("Select a supported UI image source.", nameof(source));
+            if (columns < 1 || rows < 1 || (long)columns * rows > 1024)
+                throw new ArgumentOutOfRangeException(nameof(columns), "Use a positive grid with at most 1024 cells.");
+            var size = new Vector2Int(columns, rows);
+            if (Grid == size && IsSurface &&
+                _pieceCount == columns * rows && _cells.Length == _pieceCount) return;
+            Configure(null, null);
+            _sourceType = typeof(IFragmentSurface).FullName;
+            _grid = size;
+            _pieceCount = columns * rows;
+            _cells = new Rect[_pieceCount];
+            for (int y = 0; y < rows; ++y)
+            for (int x = 0; x < columns; ++x)
+                _cells[y * columns + x] = Rect.MinMaxRect(x / (float)columns, y / (float)rows,
+                    (x + 1f) / columns, (y + 1f) / rows);
+        }
 
         /// <summary>Configures an in-memory template. Only asset identity is retained from the source.</summary>
-        public void Configure(Component source, GameObject template)
+        public void Configure(Component source, GameObject template) => Configure(source, template, null);
+
+        /// <summary>Accepts a validated editor map or derives one when building an in-memory template.</summary>
+        public void Configure(Component source, GameObject template, FragmentSkinMap skinMap)
         {
             var ops = FragmentSourceResolver.Resolve(source);
             var raw = ops?.Raw;
+            _skinMap = raw is SkinnedMeshRenderer skin && template
+                ? skinMap ?? FragmentSkinMap.Create(skin.sharedMesh, template) : null;
+            _grid = default;
+            _cells = null;
             _sourceType = raw ? raw.GetType().FullName : null;
             _sourceAsset = (ops as IFragmentSource)?.Asset;
             var sprite = raw as SpriteRenderer;
@@ -55,6 +90,12 @@ namespace Yu5h1Lib
             if (source == null || !source.Raw)
                 return Fail("Missing fragment source or source adapter.", out error);
             if (!source.Validate(out error)) return false;
+            if (source is IFragmentSurface || IsSurface)
+            {
+                if (source is not IFragmentSurface || !IsSurface)
+                    return Fail("Choose a baked grid for a UI image.", out error);
+                return ValidateTemplate(motion, out error);
+            }
 
             var asset = (source as IFragmentSource)?.Asset;
             if (source.Raw.GetType().FullName != _sourceType || asset != _sourceAsset ||
@@ -69,10 +110,23 @@ namespace Yu5h1Lib
 
         private bool ValidateTemplate(FragmentMotion motion, out string error)
         {
+            if (IsSurface)
+            {
+                error = null;
+                if (motion != FragmentMotion.Procedural)
+                    return Fail("UI fragments require procedural motion.", out error);
+                return _pieceCount == _cells.Length && _grid.x > 0 && _grid.y > 0 &&
+                    (long)_grid.x * _grid.y == _pieceCount || Fail("Invalid baked UI grid.", out error);
+            }
             if (!_template || _pieceCount == 0)
                 return Fail("Missing fragment template or pieces.", out error);
             if (_template.transform.childCount != _pieceCount)
                 return Fail("Fragment count has changed. Rebuild the fragment data.", out error);
+            if (_sourceType == typeof(SkinnedMeshRenderer).FullName)
+            {
+                if (SkinMap == null) return Fail("Bake the skin correspondence before playback.", out error);
+                if (!SkinMap.Validate(_sourceAsset as Mesh, _template, motion, out error)) return false;
+            }
             for (int i = 0; i < _pieceCount; i++)
             {
                 var piece = _template.transform.GetChild(i);

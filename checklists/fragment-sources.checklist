@@ -1,0 +1,39 @@
+# 蒙皮、UI 與混合接觸 Checklist
+
+Current round: `Packages/Motion/Documentation/Fragments.md#蒙皮模型`.
+Needs: unity-editor
+
+使用 Unity 6000.6.0f1，在獨立專案載入 common、Motion、UI 和 UIToolkit 的執行與測試組件。混合接觸使用支援 Compute Shader 與非同步讀回的裝置，試驗條件與數據見 Packages/Motion/Documentation/FragmentMixedContacts.md。
+
+- [x] **1. 蒙皮與圖像來源**
+  Outcome: 同一個 FragmentEffect 和原有 AdapterFactory 可播放蒙皮與 UI，沿用既有事件及回收流程。
+  Checks:
+    - [x] **蒙皮預切組**
+      - Action: 執行 FragmentSkinAuthoringTests 與 FragmentSkinPlaybackTests，改變兩次姿勢，讓兩組共用資料，同時播放兩個實例，重借 100 次後卸載場景。
+      - Expect: 新增切點依當前姿勢插值。每場只擷取一次，各實例互不覆寫。遺失或過期的組在 Editor 會拒絕播放，卸載後釋放私有網格。
+    - [x] **UI 格線及事件**
+      - Action: 執行 FragmentAuthoringTests、FragmentDataTests、FragmentPlaybackTests、CanvasFragmentSurfaceTests 及 DocumentFragmentSurfaceTests，核對格線、暫停、尺寸、命中、提交時失去宿主、重建面板及再次播放。
+      - Expect: 三種圖像來源共用格線，依 Adapter 分池。提交時失去宿主不觸發 OnPlay，播放中失去宿主則取消回收。Probe 的 PlayMode 共 30 項通過。
+      - Observed: 初版在提交動作移除宿主後仍先發出播放事件，下一幀才取消。
+      - Resolved: 提交返回後先確認所有繪製層仍然有效。測試替身與實際 UIDocument 都會在播放前中止。
+    - [x] **Windows IL2CPP 畫面**
+      - Action: 用同一份 4 × 3 格線，在 Canvas 的 Image、RawImage 及 UIDocument 的指定圖像上同時播放。比較命中前和旋轉後的畫面，再改用背景圖重播。另用兩組蒙皮核對兩個姿勢。
+      - Expect: 可見各片沿自己的邊界旋轉，RawImage 保留 UV 取樣區域。回收後可更換來源並再次播放。兩次命中共取樣兩次蒙皮。
+      - Observed: UI Toolkit 的矩形裁切隨螢幕軸向切掉旋轉碎片的角落並露出相鄰格。
+      - Resolved: 貼圖先裁切幾何與 UV，其他圖像用形狀遮罩。在 Windows D3D11 套用 Unity 預設執行期主題，核對貼圖、背景圖、Sprite 與向量圖重借同一繪製層的旋轉畫面。四種切片完整，Player 結束時 errors=0。
+
+- [x] **2. 混合碎片量測**
+  Outcome: 記錄移動板與混合群接觸的適用範圍，保留未通過的情境。
+  Checks:
+    - [x] **基準與重播**
+      - Action: 依 FragmentMixedContacts.md 重跑四點基準與混合試驗，比較兩輪 384 筆板面量測，核對 20 種配置各 100 次重置和重借、五組撞擊與讀回成本。
+      - Expect: 基準及混合試驗 24 項完成，兩輪板面量測相符。重借時姿勢、速度和容量無殘留。分開記錄每種動作的翻面比例，保留長力臂和板邊失敗結果。Probe 的 EditMode 共 42 項通過。
+
+- [x] **3. KFC 相容性**
+  Outcome: A005 沿用 Rigidbody2D 和原有接線。
+  Checks:
+    - [x] **場景與序列化**
+      - Action: 在 KFC 副本固定套件版本，執行碎片、木箱、場景及偏好設定回歸。比對 A005 匯出與遷移後基準，核對場景與三個關聯資產雜湊。
+      - Expect: EditMode 42 項和 PlayMode 32 項通過。18 個 FragmentEffect 只有兩個 UI 新欄位使用預設值，既有接線與資產保持相同。
+      - Observed: 首輪測試使用工作中的 UI 套件，進場時組件重編譯，場景測試逾時。
+      - Resolved: 隔離副本固定 UI 及 Combat-Aesthetics 79aebcb，保留原測試與逾時限制。從 Start 進入 A001 與兩輪 A005 石門擊破回歸通過。

@@ -41,6 +41,33 @@
 5. **Bake…** → 在 Assets 內選擇輸出位置 → **Check**。保留原始預切組，播放使用產出的 FragmentData 與 Prefab。輸入變更後用 **Rebuild…**。支援多個來源共用同一份資料，來源圖形、Sprite 繪製模式及非 Simple 尺寸須相符。
 6. 選擇 **Motion** → 設定方向、速度、自旋與種子 → 設定 **Lifetime** 及 **Pool**。切換到相容運動無須重新烘焙。若要清除，先用 **Clear…** 檢視受影響的引用，確認不再使用生成資料後才繼續。清除會移除生成的 Prefab 及所屬子資產，保留資料容器與手工分片。
 
+## 蒙皮模型
+
+1. 在 **Source** 指定 SkinnedMeshRenderer。來源要有骨權重或 Blend Shapes，烘焙時使用可讀的三角網格。要用骨骼動畫的當前姿勢，請讓動畫先更新。
+2. 依未變形的網格製作 **Pieces Root**。每個直接子物件使用可讀的 MeshFilter 與 MeshRenderer，保留材質和 UV。切點須在原三角面上。移除剛體、碰撞器與鏡射縮放。
+3. **Bake… → Procedural → Preview → Assembled**。檢查接縫，改變骨骼姿勢後再次按 **Assembled**。原始模型或切片改動後，以 **Rebuild…** 更新頂點對應。保留來源與原始預切組供 Editor 檢查。
+4. 在 Play Mode 切換兩種姿勢，分別命中。每次命中只取樣一次，同一場各組沿用這次的姿勢。兩個實例可以共用資料，各自更新借出的網格。需要隱藏角色時，在 `TryPlay` 的提交動作中停用來源。
+
+片上新頂點使用原三角形的重心座標插值。完全重疊且位置、UV、法線都相同的面可能對到不同骨權重，請分開這些面。這個版本未重建動態碰撞代理，僅支援程序動畫。測試用 3 頂點、2 根骨頭的模型做了 100 次取樣，單次 `BakeMesh` CPU 時間 p95 為 0.0015 ms。這不包含逐片網格更新，請用實際模型檢查 `LastSkinBakeMilliseconds` 與完整播放成本。
+
+## UI 圖像
+
+| 來源 | 套件 | 條件 |
+| --- | --- | --- |
+| Image | UI | Canvas 下的 Simple Image，關閉 Use Sprite Mesh。支援保持長寬比，不支援圖集旋轉與分離 Alpha |
+| RawImage | UI | 指定 Texture，沿用 UV Rect，包括反向 UV |
+| UIDocument | UIToolkit | 在 **Element Name** 填入 UXML 或執行期建立的唯一元素名稱。目標為單張 Image 或有背景圖的葉節點 |
+
+1. 指定 **Source**，或執行 **Bind Selected Sources**。同一物件上有多個候選時，手動指定要使用的元件。
+2. 設定 **Grid** 的欄數與列數 → **Bake Grid…** → 儲存為新的 FragmentData。先用 4 × 3 試作。最多 1,024 格，此上限只限制輸入。調整格數後用 **Rebuild Grid…**，其他引用同份資料的組也會更新。
+3. 同一份正規化格線可套用到三種來源，繪製層依 Adapter 分池。**Motion** 選 **Procedural**。速度以每秒移動的版面單位數計算，可先試 150。**Unscaled UI** 預設開啟，暫停遊戲時仍可播放。
+4. 等圖像顯示且版面尺寸有效，再呼叫 **Play**。預設從中心命中。程式傳入的 `FragmentHit.point` 使用正規化座標，左下角是 (0, 0)，右上角是 (1, 1)。圖像、色彩、尺寸和 UV 在播放前重新取得。Inspector 顯示格線，動態影像與遮罩在 Play Mode 核對。
+5. 要隱藏原圖，在提交動作中關閉 Image 或 RawImage 的 `enabled`，或將目標元素設為 `DisplayStyle.None`。保留宿主、目標節點與父層。宿主若在提交時移除，播放會失敗，提交動作的外部變更須由呼叫端處理。播放中失去宿主會取消並回收。重新打開文件後，先恢復圖像並等新版面就緒。
+
+碎片不攔截指標事件。Canvas 使用相鄰同層容器，沿用祖先遮罩與排序，不複製來源自己的遮罩、CanvasGroup、自訂幾何或網格效果。UI Toolkit 只取單圖，未擷取文字、邊框和整棵子樹。UI 的 `Root` 供播放狀態追蹤，原生 UI 圖層由各自的套件管理。
+
+UI Toolkit 的 Image 貼圖會在旋轉前裁切幾何與 UV。背景圖、Sprite 與向量圖使用形狀遮罩，繪製目標須有可用的 stencil 緩衝區。已在 Windows D3D11 測試這四種來源。自訂 RenderTexture 或其他裝置應先檢查旋轉後的角落是否露出相鄰格。
+
 ## 單一元件管理多組碎片
 
 1. 先完成主組的預切與設定。原本的 Data、Motion、Pool 和事件欄位沿用，既有場景無須重存。主組固定啟用且必選。
@@ -69,4 +96,6 @@ else
 - `Duration` 含最後 `Fade` 秒，曲線由 0 到 1 表示透明度增加。各組依遊戲時間獨立退場，最後一組自然結束時才通知一次 `OnComplete`，清理後再通知一次 `OnRecycled`。有任何組勾選 `Hold` 時，重設請呼叫 `current.Cancel()`。取消、組件損壞或卸載只通知回收。過期識別不能取消或推動下一次播放。
 - 同一場景按資料、版本、運動方式和組別編號分池。粒子模式也依場地與是否選填分池。共用時建議採一致設定，保留量取要求過的最大值，預熱不得超過保留量或同時使用上限。必選組需要空間時，可釋出同場地的閒置選填粒子。切換配方、停用群組與解除綁定都可能留下已預熱的必選池，請為所有保留中的模板配置足夠粒子容量。
 - 每個元件同時只播一場。`current.Root`、`effect.ActiveCount` 和 `effect.AvailableCount` 保留主組語意。主組退場後，`Root` 可能已空，請依 `current.IsActive` 判斷整場是否仍在播放。`ActiveGroupCount` 和 `PieceCount` 合計仍在場的組數和片數。`GetGroup(i)` 讀取當次組別，`GetActiveCount(i)`、`GetAvailableCount(i)` 查目前綁定的共用池。`LastSkippedGroupCount` 顯示成功開播時因容量省略的組數。
-- 請把借出的 Root 視為暫用。`current.Push(velocityChange)` 對這一輪的 3D 剛體或粒子群施加世界座標速度變化，回傳受影響的片數。避免改寫階層、共享網格或材質。更新接線前先確認失敗時不會停用來源。Skin 和 UI 碎片未接入此版本。
+- 請把借出的 Root 視為暫用。`current.Push(velocityChange)` 對這一輪的 3D 剛體或粒子群施加世界座標速度變化，回傳受影響的片數。避免改寫階層、共享網格或材質。更新接線前先確認失敗時不會停用來源。
+
+需要判斷旋轉板、重塊或細長條的接觸可靠性時，請先看[混合碎片群接觸實測](FragmentMixedContacts.md)。正式的 Physics Particles 仍使用每片四點的盒形模板。

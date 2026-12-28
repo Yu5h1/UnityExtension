@@ -11,6 +11,8 @@ namespace Yu5h1Lib
     {
         [SerializeField, TypeRestriction(typeof(Component), filter = typeof(FragmentSourceResolver))]
         private UnityEngine.Object _source;
+        [SerializeField] private string _elementName;
+        [SerializeField] private bool _unscaledUI = true;
 #if UNITY_EDITOR
         public static Func<FragmentEffect, string> CheckRecipe { get; set; }
         [SerializeField] private GameObject _piecesRoot;
@@ -38,6 +40,7 @@ namespace Yu5h1Lib
         [SerializeField] private UnityEvent<int, FragmentEnd> _onRecycled = new();
 
         private IFragmentOps binding;
+        private FragmentSkinPose pose;
         private UnityEngine.Object boundSource;
         private readonly FragmentPerformance performance = new();
         private FragmentSlot[] slots = Array.Empty<FragmentSlot>();
@@ -45,6 +48,10 @@ namespace Yu5h1Lib
         private bool started;
 
         public Component Source { get => _source as Component; set { if (_source != value) Release(); _source = value; } }
+        public string ElementName { get => _elementName; set { if (_elementName != value) Release(); _elementName = value; } }
+        public bool UnscaledUI { get => _unscaledUI; set => _unscaledUI = value; }
+        public int SkinCaptureCount => pose?.CaptureCount ?? 0;
+        public double LastSkinBakeMilliseconds => pose?.LastBakeMilliseconds ?? 0d;
         public FragmentData Data { get => _data; set { if (_data != value) Release(); _data = value; } }
         public FragmentMotion Motion { get => _motion; set { if (_motion != value) Release(); _motion = value; } }
         public FragmentParticleWorld ParticleWorld
@@ -105,6 +112,7 @@ namespace Yu5h1Lib
         }
 
         private void OnDisable() => Release();
+        private void OnDestroy() => pose?.Dispose();
 
         /// <summary>Forgets only the binding. Cancel explicitly to end the current performance.</summary>
         public void Release()
@@ -120,7 +128,10 @@ namespace Yu5h1Lib
         public void Play()
         {
             var origin = Source ? Source.transform : transform;
-            if (!TryPlay(new FragmentHit(origin.position, origin.up), out _))
+            var hit = _data && _data.IsSurface
+                ? new FragmentHit(new Vector3(0.5f, 0.5f, 0f), Vector3.up)
+                : new FragmentHit(origin.position, origin.up);
+            if (!TryPlay(hit, out _))
                 Debug.LogWarning(LastError, this);
         }
 
@@ -148,8 +159,9 @@ namespace Yu5h1Lib
                 }
                 if (!play) return true;
                 var snapshot = FragmentSourceSnapshot.Capture(binding);
-                if (!float.IsFinite(snapshot.Scale.sqrMagnitude) ||
-                    snapshot.Scale.x == 0 || snapshot.Scale.y == 0 || snapshot.Scale.z == 0)
+                var surface = binding as IFragmentSurface;
+                if (surface == null && (!float.IsFinite(snapshot.Scale.sqrMagnitude) ||
+                    snapshot.Scale.x == 0 || snapshot.Scale.y == 0 || snapshot.Scale.z == 0))
                     return Fail("A nonzero finite source scale is required.");
                 LastSkippedGroupCount = 0;
                 try
@@ -159,7 +171,19 @@ namespace Yu5h1Lib
                         performance.Abort();
                         return Fail($"Group {failed} has insufficient pool, particle or scene body capacity.");
                     }
-                    Current = playback = performance.Begin(this, slots, hit, snapshot, commit);
+                    if (binding.Raw is SkinnedMeshRenderer skin) pose.Capture(skin);
+                    if (!performance.Stage(slots, hit, snapshot, surface, pose, out string error))
+                    {
+                        performance.Abort();
+                        return Fail(error);
+                    }
+                    commit?.Invoke();
+                    if (surface != null && !performance.LayersAlive)
+                    {
+                        performance.Abort();
+                        return Fail("The commit removed the UI host. Hide only the source image.");
+                    }
+                    Current = playback = performance.Begin(this, surface != null && _unscaledUI);
                     LastSkippedGroupCount = skipped;
                 }
                 catch
@@ -190,11 +214,15 @@ namespace Yu5h1Lib
             if (!gameObject.scene.isLoaded) return Fail("The fragment scene is unloading.");
             var adapter = ResolveSource();
             if (!ResolveSlots(adapter, out bool changed)) return false;
-            if (!changed) return true;
 #if UNITY_EDITOR
-            string issue = CheckRecipe?.Invoke(this);
-            if (!string.IsNullOrEmpty(issue)) return Fail(issue);
+            if (changed || adapter.Raw is SkinnedMeshRenderer)
+            {
+                string issue = CheckRecipe?.Invoke(this);
+                if (!string.IsNullOrEmpty(issue)) return Fail(issue);
+            }
 #endif
+            if (!changed) return true;
+            if (adapter.Raw is SkinnedMeshRenderer skin) pose ??= new FragmentSkinPose(skin);
             if (!Warm()) return false;
             binding = adapter;
             boundSource = _source;
@@ -215,6 +243,8 @@ namespace Yu5h1Lib
         {
             var extras = AdditionalGroups;
             changed = binding == null || adapter != binding || slots.Length != extras.Length + 1;
+            if (adapter is IFragmentSurface surface && !surface.Resolve(_elementName, out string error))
+                return Fail(error);
             if (slots.Length != extras.Length + 1) slots = new FragmentSlot[extras.Length + 1];
             for (int i = 0; i < slots.Length; ++i)
             {
@@ -260,7 +290,7 @@ namespace Yu5h1Lib
                     return Fail("Assign an active fragment particle world in this scene.");
                 if (!world.Prepare()) return Fail(world.LastError);
             }
-            slot.Pool = FragmentStage.Get(scene, data, motion, world, index, slot.Optional);
+            slot.Pool = FragmentStage.Get(scene, data, motion, world, index, slot.Optional, adapter as IFragmentSurface);
             return slot.Pool != null || Fail("The fragment stage is closing.");
         }
 
