@@ -330,6 +330,37 @@ namespace Yu5h1Lib.Tests
         }
 
         [Test]
+        public void SettingAnEmptyWorldOriginDoesNotFreezeItsCapacityBeforeEnable()
+        {
+            ParticleWorld world = _scope.World("World", particles: 8, enable: false);
+            world.SimulationOrigin = Vector3.right * 850f;
+            world.Capacity.particles = 2;
+            world.Backend = new RecordingBackend();
+            world.EnableWorld();
+            Assert.IsFalse(world.TryAllocate(ParticleTestScope.Request(3), out _, out _));
+            Assert.AreEqual(0, world.UsedParticles);
+            Assert.IsTrue(world.TryAllocate(ParticleTestScope.Request(2), out _, out string error), error);
+        }
+
+        [Test]
+        public void SetSimulationOrigin_BeforeFirstEnableDefersUntilQueuedEntitiesCanBeUploaded()
+        {
+            ParticleWorld world = _scope.World("World", enable: false);
+            var backend = new RecordingBackend();
+            world.Backend = backend;
+            Assert.IsTrue(world.TryAllocate(ParticleTestScope.Request(1), out _, out string error), error);
+            Vector3 target = new Vector3(15f, 2f, -10f);
+            world.SetSimulationOrigin(target);
+            world.EnableWorld();
+            Assert.AreEqual(Vector3.zero, world.SimulationOrigin);
+            Assert.IsEmpty(backend.events);
+            world.Step(0.02f);
+            Assert.AreEqual(target, world.SimulationOrigin);
+            Assert.AreEqual((target, target), backend.rebased.Single());
+            CollectionAssert.AreEqual(new[] { "rebase", "apply:Upload", "step:1" }, backend.events);
+        }
+
+        [Test]
         public void SetSimulationOrigin_RejectsNonFiniteVector()
         {
             ParticleWorld world = _scope.World("World");

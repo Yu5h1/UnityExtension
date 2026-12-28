@@ -276,7 +276,7 @@ namespace Yu5h1Lib
         public void Rebase(Vector3 origin, Vector3 delta)
         {
             _origin = origin;
-            if (_disposed || delta == Vector3.zero || _entities.Count == 0)
+            if (_disposed || delta.Equals(Vector3.zero) || _entities.Count == 0)
                 return;
             _shader.SetVector("_RebaseDelta", delta);
             _shader.SetInt("_RebaseCount", _particleCapacity);
@@ -406,7 +406,7 @@ namespace Yu5h1Lib
                     return;
                 }
                 Vector4[] array = request.GetData<Vector4>().ToArray();
-                if (origin != Vector3.zero)
+                if (!origin.Equals(Vector3.zero))
                     for (int i = 0; i < array.Length; i++)
                     {
                         Vector4 p = array[i];
@@ -676,7 +676,7 @@ namespace Yu5h1Lib
         {
             if (!_entities.TryGetValue(change.entityId, out Entity entity))
                 return;
-            Matrix4x4 simDelta = _origin == Vector3.zero
+            Matrix4x4 simDelta = _origin.Equals(Vector3.zero)
                 ? change.transformDelta
                 : Matrix4x4.TRS(change.pose.position - _origin, change.pose.rotation, Vector3.one)
                   * Matrix4x4.TRS(change.previousPose.position - _origin, change.previousPose.rotation, Vector3.one).inverse;
@@ -859,7 +859,7 @@ namespace Yu5h1Lib
         static Vector3[] ToVectors(Unity.Collections.NativeArray<Vector4> data, Vector3 offset)
         {
             var vectors = new Vector3[data.Length];
-            if (offset == Vector3.zero)
+            if (offset.Equals(Vector3.zero))
             {
                 for (int i = 0; i < data.Length; i++)
                     vectors[i] = data[i];

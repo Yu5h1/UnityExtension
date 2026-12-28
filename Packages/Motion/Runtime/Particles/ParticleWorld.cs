@@ -128,9 +128,9 @@ namespace Yu5h1Lib
         }
 
         public bool IsDestroyed => _destroyed;
-        public int UsedParticles => Slots(ref _particleSlots, _capacity.particles).Used;
-        public int UsedConstraints => Slots(ref _constraintSlots, _capacity.constraints).Used;
-        public int UsedRigidGroups => Slots(ref _rigidGroupSlots, _capacity.rigidGroups).Used;
+        public int UsedParticles => _particleSlots?.Used ?? 0;
+        public int UsedConstraints => _constraintSlots?.Used ?? 0;
+        public int UsedRigidGroups => _rigidGroupSlots?.Used ?? 0;
 
         /// <summary>
         ///   Particles of entities that are allocated, not parked and not asleep; the solver's
@@ -185,7 +185,7 @@ namespace Yu5h1Lib
                 _backend?.Dispose();
                 _backend = value;
                 Vector3 origin = SimulationOrigin;
-                if (origin != Vector3.zero)
+                if (!origin.Equals(Vector3.zero))
                     _backend?.Rebase(origin, Vector3.zero);
             }
         }
@@ -255,22 +255,22 @@ namespace Yu5h1Lib
                 Debug.LogError($"ParticleWorld '{name}' rejected a non-finite simulation origin: {origin}.", this);
                 return;
             }
+            InitializeOrigin();
             _simulationOrigin = origin;
-            if (!_originInitialized || !s_active.Contains(this) || (UsedParticles == 0 && _pending.Count == 0))
+            if (UsedParticles == 0 && _pending.Count == 0)
             {
-                Vector3 previous = _originInitialized ? _activeOrigin : origin;
+                Vector3 previous = _activeOrigin;
                 _activeOrigin = origin;
                 _pendingOrigin = origin;
                 _hasPendingOrigin = false;
-                _originInitialized = true;
                 Backend?.Rebase(origin, Vector3.zero);
                 Vector3 immediateDelta = origin - previous;
-                if (immediateDelta != Vector3.zero && s_active.Contains(this))
+                if (!immediateDelta.Equals(Vector3.zero) && s_active.Contains(this))
                     OriginRebased?.Invoke(immediateDelta);
                 return;
             }
             _pendingOrigin = origin;
-            _hasPendingOrigin = _pendingOrigin != _activeOrigin;
+            _hasPendingOrigin = !_pendingOrigin.Equals(_activeOrigin);
         }
 
         /// <summary>
@@ -283,17 +283,22 @@ namespace Yu5h1Lib
         /// </summary>
         public Vector3 ToWorld(Vector3 simulationPosition) => simulationPosition + SimulationOrigin;
 
+        /// <summary>Keep the original coordinate frame until queued entities can move to the new one.</summary>
+        void InitializeOrigin()
+        {
+            if (_originInitialized)
+                return;
+            _activeOrigin = ParticleSolverSettings.IsFinite(_simulationOrigin) ? _simulationOrigin : Vector3.zero;
+            _pendingOrigin = _activeOrigin;
+            _hasPendingOrigin = false;
+            _originInitialized = true;
+        }
+
         internal void EnableWorld()
         {
             if (_destroyed || s_active.Contains(this))
                 return;
-            if (!_originInitialized)
-            {
-                _activeOrigin = ParticleSolverSettings.IsFinite(_simulationOrigin) ? _simulationOrigin : Vector3.zero;
-                _pendingOrigin = _activeOrigin;
-                _hasPendingOrigin = false;
-                _originInitialized = true;
-            }
+            InitializeOrigin();
             if (Backend == null)
                 Backend = (BackendFactory ?? GpuParticleBackend.TryCreate)(this);
             s_active.Add(this);
@@ -349,7 +354,7 @@ namespace Yu5h1Lib
                 _hasPendingOrigin = false;
                 Vector3 delta = _pendingOrigin - _activeOrigin;
                 _activeOrigin = _pendingOrigin;
-                if (delta != Vector3.zero)
+                if (!delta.Equals(Vector3.zero))
                 {
                     Backend?.Rebase(_activeOrigin, delta);
                     OriginRebased?.Invoke(delta);

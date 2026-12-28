@@ -102,17 +102,26 @@ namespace Yu5h1Lib
             if (_hasPrevious && !_teleported && deltaTime > 0f)
             {
                 state.linearVelocity = (position - _previousPosition) / deltaTime;
-                (rotation * Quaternion.Inverse(_previousRotation)).ToAngleAxis(out float angle, out Vector3 axis);
-                if (angle > 180f)
-                    angle -= 360f;
-                if (!float.IsInfinity(axis.x) && !float.IsNaN(axis.x))
-                    state.angularVelocity = axis * (angle * Mathf.Deg2Rad / deltaTime);
+                state.angularVelocity = AngularVelocity(rotation * Quaternion.Inverse(_previousRotation), deltaTime);
             }
             _previousPosition = position;
             _previousRotation = rotation;
             _hasPrevious = true;
             _teleported = false;
             return state;
+        }
+
+        /// <summary>
+        ///   Use the shortest arc and retain small turns whose half-angle cosine rounds to one.
+        /// </summary>
+        static Vector3 AngularVelocity(Quaternion delta, float deltaTime)
+        {
+            var vector = new Vector3(delta.x, delta.y, delta.z);
+            float sine = vector.magnitude;
+            if (!(sine > 0f))
+                return Vector3.zero;
+            float radians = 2f * Mathf.Atan2(sine, Mathf.Abs(delta.w));
+            return vector * ((delta.w < 0f ? -radians : radians) / (sine * deltaTime));
         }
 
         /// <summary>

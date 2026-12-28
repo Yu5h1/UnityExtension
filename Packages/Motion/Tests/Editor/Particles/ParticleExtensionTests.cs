@@ -554,6 +554,73 @@ namespace Yu5h1Lib.Tests
                 "Without SimulationOrigin, float32 cancellation at 850 m degrades accuracy.");
         }
 
+        /// <summary>Coordinate conversions must preserve offsets below Unity's approximate vector equality threshold.</summary>
+        [Test]
+        public void Check19_SmallOriginsStayConsistentAcrossBothReadbackPaths()
+        {
+            using (var kit = new ParticleBodyTestKit())
+            {
+                ParticleWorld world = kit.World(substeps: 1);
+                var shift = Vector3.right * 0.000004f;
+                var events = new List<Vector3>();
+                world.OriginRebased += events.Add;
+                world.SimulationOrigin = shift;
+                Assert.IsTrue(world.TryAllocate(ParticleTestScope.Request(1), out ParticleEntity entity, out string error), error);
+                kit.Frame(world);
+                CheckPosition();
+                world.SimulationOrigin = shift * 2f;
+                kit.Frame(world);
+                Assert.AreEqual(shift * 2f, world.SimulationOrigin);
+                CheckPosition();
+                entity.Teleport(new Pose(Vector3.zero, Quaternion.AngleAxis(90f, Vector3.up)));
+                kit.Frame(world);
+                CheckPosition();
+                CollectionAssert.AreEqual(new[] { shift, shift }, events);
+
+                void CheckPosition()
+                {
+                    Vector4[] positions = null;
+                    world.RequestPositions(entity.Particles, (result, step) => positions = result);
+                    ParticleReadback data = ParticleBodyTestKit.Read(world, entity);
+                    Assert.IsNotNull(positions);
+                    ParticleBodyTestKit.AreClose(Vector3.zero, data.Positions[0], 1e-8f, "entity position");
+                    ParticleBodyTestKit.AreClose(Vector3.zero, positions[0], 1e-8f, "range position");
+                }
+            }
+        }
+
+        /// <summary>A paused world keeps its GPU state until the first step after resuming (WORLD-09, WORLD-17).</summary>
+        [Test]
+        public void Check19_PausedOriginChangesPreserveWorldPositionOnResume()
+        {
+            using (var kit = new ParticleBodyTestKit())
+            {
+                ParticleWorld world = kit.World(substeps: 1);
+                var origin = new Vector3(850f, 0f, -600f);
+                var delta = new Vector3(10f, 2f, -3f);
+                world.SimulationOrigin = origin;
+                var request = ParticleTestScope.Request(1);
+                request.pose = new Pose(origin + Vector3.up, Quaternion.identity);
+                Assert.IsTrue(world.TryAllocate(request, out ParticleEntity entity, out string error), error);
+                kit.Frame(world);
+                var events = new List<Vector3>();
+                world.OriginRebased += events.Add;
+                world.DisableWorld();
+                world.SimulationOrigin = origin + delta * 2f;
+                world.SimulationOrigin = origin + delta;
+                world.EnableWorld();
+                Vector3 beforeStep = world.SimulationOrigin;
+                Assert.IsEmpty(events);
+                kit.Frame(world, count: 2);
+                ParticleReadback after = ParticleBodyTestKit.Read(world, entity);
+                ParticleBodyTestKit.AreClose(request.pose.position, after.Positions[0], 1e-4f, "world position");
+                ParticleBodyTestKit.AreClose(Vector3.zero, after.Velocities[0], 1e-5f, "world velocity");
+                Assert.AreEqual(origin, beforeStep);
+                Assert.AreEqual(origin + delta, world.SimulationOrigin);
+                CollectionAssert.AreEqual(new[] { delta }, events);
+            }
+        }
+
         [Test]
         public void Check19_MidSimulationRebase_PreservesWorldStateRigidPoseHoldsGroundMediaAndSleep()
         {
