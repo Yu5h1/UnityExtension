@@ -33,7 +33,8 @@ void FixedUpdate()
 - `Shutdown()` 讓對方收到主動離開；本端不觸發事件。網域重載、離開 Play Mode 與結束程式時會自動關閉。
 - `PeerDisconnected` 的原因：主機主動離開 `HostLeftGracefully`、客戶端主動離開（主機端收到）`LocalShutdown`、沒有回應 `ConnectionTimedOut`、版本不符 `VersionMismatch`、人數已滿 `HostFull`。
 - `Advance()` 要照真實時間的固定頻率呼叫。`Time.timeScale` 改變會讓主機的 Tick 速度改變，客戶端只能靠後續往返追上。
-- 主機兩次 `Advance()` 相隔超過 `StallThresholdSeconds` 時視為停頓：主機時鐘直接前進到現在（扣掉 `CatchUpSeconds`，也就是之後會自己補跑的時間，Unity 設為 `Time.maximumDeltaTime`）並觸發 `HostStalled`。客戶端時鐘因此不必停下來等。停頓超過 `DisconnectTimeoutMilliseconds` 仍可能斷線。
+- 主機停頓後，`CatchUpSeconds` 以內由使用端自己補跑，也就是在同一刻多呼叫幾次 `Advance()`；在 Unity 裡由引擎補，這個值要和 `Time.maximumDeltaTime` 相同。補跑的第一步起，`DueTick` 就是補完後會到的那一步，回覆客戶端對時也用它，所以客戶端時鐘不必停下來等。
+- 兩次 `Advance()` 相隔超過 `StallThresholdSeconds` 而且補不完時，多出來的部分直接跳過，並觸發 `HostStalled` 告知跳過幾步。相隔不超過 `CatchUpSeconds` 時不跳過任何一步。停頓超過 `DisconnectTimeoutMilliseconds` 仍可能斷線。
 - 主機上遲遲沒完成握手的連線，超過 `HandshakeTimeoutMilliseconds` 就以 `Reject` 收回座位，不觸發事件。
 - 某個對象待送的可靠資料超過 `MaxReliableBacklogBytes`（通常是它不再確認），下一次 `Poll` 將它斷線，原因為 `ConnectionTimedOut`。
 - 主機在最後一個連線離開後，下一次 `Poll` 換一個新的 socket，連接埠不變，不觸發事件。原因是 Unity Transport 6.6.0 的缺陷：`UDPNetworkInterface.ReceiveJob` 遇到失敗的接收完成就跳過，不歸還那塊接收緩衝區；Windows 對「送往已關閉連接埠」的每個封包回報一次接收失敗。累積到 `receiveQueueCapacity`（512）後主機收不到任何封包。對方沒有道別就消失（程序被結束）時最容易發生。
