@@ -17,6 +17,7 @@ namespace Yu5h1Lib.Tests
         private FragmentData data;
         private GameObject template;
         private float timeScale;
+        private float captureDelta;
         private readonly FragmentHit hit = new(Vector3.right, Vector3.up);
 
         private sealed class Shell : MonoBehaviour, IAdapterShell
@@ -28,6 +29,7 @@ namespace Yu5h1Lib.Tests
         public void SetUp()
         {
             timeScale = Time.timeScale;
+            captureDelta = Time.captureDeltaTime;
             scene = SceneManager.CreateScene("Fragment playback " + Guid.NewGuid());
             template = new GameObject("Template");
             SceneManager.MoveGameObjectToScene(template, scene);
@@ -57,8 +59,96 @@ namespace Yu5h1Lib.Tests
         public IEnumerator CleanUp()
         {
             Time.timeScale = timeScale;
+            Time.captureDeltaTime = captureDelta;
             if (scene.isLoaded) yield return SceneManager.UnloadSceneAsync(scene);
             Object.Destroy(data);
+        }
+
+        [Test]
+        public void ParticlesRequireAPlateAndLocalWorldBeforeCommit()
+        {
+            effect.Motion = FragmentMotion.PhysicsParticles;
+            Assert.IsFalse(data.Supports(effect.Motion));
+            var box = template.GetComponentInChildren<BoxCollider>(true);
+            box.size = new Vector3(0.1f, 0.045f, 0.1f);
+            Assert.IsTrue(data.Supports(effect.Motion));
+            bool committed = false;
+            Assert.IsFalse(effect.TryPlay(hit, out _, () => committed = true));
+            StringAssert.Contains("world", effect.LastError);
+            Assert.IsFalse(committed);
+            Assert.AreEqual(0, effect.ActiveCount);
+        }
+
+        [UnityTest]
+        public IEnumerator ParticleReservationsRespectCapacityAndPlaybackGenerations()
+        {
+            if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback)
+                Assert.Ignore("Compute shaders and async readback required.");
+            Time.captureDeltaTime = Time.fixedDeltaTime;
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            SceneManager.MoveGameObjectToScene(floor, scene);
+            floor.transform.position = Vector3.down * 0.5f;
+            floor.transform.localScale = new Vector3(30, 1, 30);
+            var world = floor.AddComponent<FragmentParticleWorld>();
+            Assert.IsTrue(world.Configure(1, floor.GetComponent<BoxCollider>()));
+            var other = floor.AddComponent<ParticleBoxCollider>();
+            Assert.IsFalse(world.Prepare());
+            StringAssert.Contains("explicit", world.LastError);
+            Assert.IsFalse(world.Ready);
+            Object.Destroy(other);
+            yield return null;
+            var box = template.GetComponentInChildren<BoxCollider>(true);
+            box.size = new Vector3(0.1f, 0.045f, 0.1f);
+            effect.Motion = FragmentMotion.PhysicsParticles;
+            effect.ParticleWorld = world;
+            effect.transform.position = Vector3.up;
+            effect.Speed = effect.Spin = 0;
+            effect.SetPool(2, 2, 2, 2);
+            Assert.IsFalse(effect.Prepare());
+            Assert.AreEqual(0, world.ReservedCount);
+            effect.SetPool(1, 1, 2, 2);
+            Assert.IsTrue(effect.Prepare(), effect.LastError);
+            Assert.AreEqual(1, world.ReservedCount);
+            Assert.AreEqual(0, world.ActiveCount);
+            Assert.IsTrue(effect.TryPlay(hit, out var first), effect.LastError);
+            var root = first.Root;
+            var second = Host();
+            second.Motion = effect.Motion;
+            second.ParticleWorld = world;
+            Assert.IsFalse(second.TryPlay(hit, out _));
+            Assert.AreEqual(1, world.ActiveCount);
+            yield return null;
+            Assert.IsTrue(first.Cancel());
+            Assert.AreEqual(0, world.ActiveCount);
+            for (int i = 0; i < 100; ++i)
+            {
+                float x = i % 2 == 0 ? 4 : -4;
+                effect.transform.position = new Vector3(x, 1, 0);
+                Assert.IsTrue(effect.TryPlay(hit, out var next), effect.LastError);
+                Assert.AreSame(root, next.Root);
+                Assert.AreEqual(0, first.Push(Vector3.left * 100));
+                Assert.AreEqual(1, next.Push(Vector3.right));
+                int step = world.StepCount;
+                float timeout = Time.realtimeSinceStartup + 5f;
+                while (world.ReadbackStep < step + 3 && Time.realtimeSinceStartup < timeout)
+                {
+                    yield return null;
+                    Assert.Less(Mathf.Abs(root.transform.GetChild(0).position.x - (x + 1f)), 0.5f);
+                }
+                Assert.GreaterOrEqual(world.StepCount, step + 3, world.LastError);
+                Assert.GreaterOrEqual(world.ReadbackStep, step + 3, world.LastError);
+                Assert.AreEqual(x + 1f + (world.ReadbackStep - step) * Time.fixedDeltaTime,
+                    root.transform.GetChild(0).position.x, 0.005f);
+                Assert.IsTrue(next.Cancel());
+                Assert.AreEqual(0, world.ActiveCount);
+                Assert.AreEqual(1, world.ReservedCount);
+                first = next;
+            }
+            Object.Destroy(root);
+            yield return null;
+            Assert.IsTrue(effect.TryPlay(hit, out var repaired), effect.LastError);
+            Assert.AreEqual(1, world.ReservedCount);
+            Assert.IsTrue(repaired.Cancel());
         }
 
         [Test]

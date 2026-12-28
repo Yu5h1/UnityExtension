@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Yu5h1Lib
 {
     /// <summary>Motion is chosen independently of whether a sprite or mesh supplied the source.</summary>
-    public enum FragmentMotion { Physics2D, Physics3D, Procedural }
+    public enum FragmentMotion { Physics2D, Physics3D, Procedural, PhysicsParticles }
 
     /// <summary>Starts with world-space linear velocity (m/s) and angular velocity (rad/s).</summary>
     public interface IFragmentMotion

@@ -1,4 +1,4 @@
-// Generates the intact mesh from the same planks used by the physics and procedural replays.
+// Generates one matching shell and board set plus three nested chip loads for repeatable comparisons.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -73,8 +73,8 @@ namespace Yu5h1Lib.EditorExtension
                     SceneManager.SetActiveScene(scene);
                 if (!scene.IsValid() || !scene.isLoaded || SceneManager.GetActiveScene() != scene)
                     throw new InvalidOperationException("Could not activate the sample scene.");
-                CreateCrate(folder);
-                CreateStage(folder);
+                var world = CreateStage(folder);
+                CreateCrate(folder, world);
                 string path = folder + "/Fragment Crate.unity";
                 if (!EditorSceneManager.SaveScene(scene, path))
                     throw new IOException($"Could not save {path}.");
@@ -92,7 +92,7 @@ namespace Yu5h1Lib.EditorExtension
             }
         }
 
-        private static void CreateCrate(string folder)
+        private static void CreateCrate(string folder, FragmentParticleWorld world)
         {
             var timber = CreateMaterial(folder, "Cedar", CrateMesh.Wood());
             var fade = CreateFadeMaterial(folder, timber);
@@ -136,13 +136,8 @@ namespace Yu5h1Lib.EditorExtension
             var intact = new Mesh { name = "Assembled crate" };
             intact.CombineMeshes(parts.ToArray());
             intact = SaveInput(intact, folder + "/Assembled crate.asset");
-            string prefabPath = folder + "/Precut.prefab";
-            PrefabUtility.SaveAsPrefabAsset(boards, prefabPath, out bool saved);
+            var precut = SavePrecut(boards, folder + "/Precut.prefab");
             Object.DestroyImmediate(boards);
-            if (!saved)
-                throw new IOException("Could not save the pre-cut planks.");
-            AssetDatabase.ImportAsset(prefabPath, ImportAssetOptions.ForceSynchronousImport);
-            var precut = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
 
             var source = GameObjectUtility.Create<MeshRenderer>();
             source.name = "Cedar crate";
@@ -156,16 +151,72 @@ namespace Yu5h1Lib.EditorExtension
             var effect = source.gameObject.AddComponent<FragmentEffect>();
             effect.Configure(source, data, FragmentMotion.Physics3D);
             effect.PiecesRoot = precut;
+            effect.ParticleWorld = world;
             effect.Speed = 5.8f;
             effect.Spin = 280;
             effect.Direction = new Vector3(0.08f, 0.48f, 0.04f);
             effect.Hold = true;
             effect.Duration = 0.7f;
             effect.Fade = 0.45f;
-            source.gameObject.AddComponent<FragmentCrateDemo>().ArcMaterial = fade;
+            var demo = source.gameObject.AddComponent<FragmentCrateDemo>();
+            demo.ArcMaterial = fade;
+            var debris = GameObjectUtility.Create<FragmentEffect>(source.transform);
+            debris.name = "Cedar chips";
+            debris.enabled = false;
+            debris.Configure(source, null, FragmentMotion.Physics3D);
+            debris.ParticleWorld = world;
+            var sets = CreateDebris(folder, source, timber);
+            int budget = data.PieceCount + sets[sets.Length - 1].data.PieceCount;
+            effect.SetPool(0, 1, 1, budget);
+            debris.SetPool(0, 1, 1, budget);
+            demo.ConfigureDebris(debris, sets);
         }
 
-        private static void CreateStage(string folder)
+        /// <summary>Every larger load extends the same permutation of an eight-by-eight-by-eight grid inside the shell.</summary>
+        private static FragmentCrateDemo.DebrisSet[] CreateDebris(string folder, MeshRenderer source, Material timber)
+        {
+            var size = new Vector3(0.1f, 0.045f, 0.1f);
+            var mesh = SaveInput(CrateMesh.Board(size, 1, false), folder + "/Cedar Chip.asset");
+            var root = new GameObject("Cedar chips");
+            root.SetActive(false);
+            var counts = FragmentCrateDemo.DebrisCounts;
+            var sets = new FragmentCrateDemo.DebrisSet[counts.Count - 1];
+            for (int j = 1; j < counts.Count; j++)
+            {
+                int count = counts[j];
+                for (int i = root.transform.childCount; i < count; i++)
+                {
+                    int cell = (i * 173 + 37) % 512;
+                    var chip = GameObjectUtility.Create<MeshFilter>(root.transform);
+                    chip.name = $"Chip {i + 1:D3}";
+                    chip.sharedMesh = mesh;
+                    chip.transform.localPosition = new Vector3((cell % 8 - 3.5f) * 0.197f,
+                        (cell / 8 % 8 - 3.5f) * 0.153f, (cell / 64 - 3.5f) * 0.144f);
+                    chip.gameObject.AddComponent<MeshRenderer>().sharedMaterial = timber;
+                    chip.gameObject.AddComponent<BoxCollider>().size = size;
+                    chip.gameObject.AddComponent<Rigidbody>().mass = 0.025f;
+                }
+                var precut = SavePrecut(root, $"{folder}/Chips {count}.prefab");
+                sets[j - 1] = new FragmentCrateDemo.DebrisSet
+                {
+                    pieces = precut,
+                    data = FragmentBaker.Bake(source, precut, $"{folder}/Chips {count}.asset")
+                };
+            }
+            Object.DestroyImmediate(root);
+            return sets;
+        }
+
+        private static GameObject SavePrecut(GameObject group, string path)
+        {
+            PrefabUtility.SaveAsPrefabAsset(group, path, out bool saved);
+            if (!saved)
+                throw new IOException($"Could not save {path}.");
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            return AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        }
+
+        private static FragmentParticleWorld CreateStage(string folder)
         {
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
             floor.name = "Impact range";
@@ -193,6 +244,11 @@ namespace Yu5h1Lib.EditorExtension
             rim.intensity = 4.5f;
             rim.range = 6f;
             rim.transform.position = new Vector3(2.8f, 2.5f, 1.1f);
+            var world = GameObjectUtility.Create<FragmentParticleWorld>();
+            world.name = "Fragment particle world";
+            if (!world.Configure(700, floor.GetComponent<BoxCollider>()))
+                throw new InvalidOperationException(world.LastError);
+            return world;
         }
 
         private static Material CreateMaterial(string folder, string name, Texture2D map)

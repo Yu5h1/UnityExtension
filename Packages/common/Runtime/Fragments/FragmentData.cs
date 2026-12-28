@@ -98,10 +98,16 @@ namespace Yu5h1Lib
                         return Fail($"Piece '{piece.name}' needs a dynamic Rigidbody2D and a solid Collider2D.", out error);
                     break;
                 case FragmentMotion.Physics3D:
+                case FragmentMotion.PhysicsParticles:
                     if (!piece.TryGetComponent<Rigidbody>(out var body) || body.isKinematic ||
                         !piece.TryGetComponent<Collider>(out var collider) || !collider.enabled || collider.isTrigger ||
                         collider is MeshCollider mesh && (!mesh.convex || !mesh.sharedMesh))
                         return Fail($"Piece '{piece.name}' needs a dynamic Rigidbody and a solid primitive or convex collider.", out error);
+                    if (motion == FragmentMotion.PhysicsParticles &&
+                        (renderer is not MeshRenderer || collider is not BoxCollider box ||
+                         box.center != Vector3.zero || piece.localScale != Vector3.one ||
+                         !HasBroadFace(box.size)))
+                        return Fail($"Piece '{piece.name}' needs a mesh and a centered, flat box at unit scale for Physics Particles.", out error);
                     break;
                 case FragmentMotion.Procedural:
                     break;
@@ -110,6 +116,13 @@ namespace Yu5h1Lib
             }
             error = null;
             return true;
+        }
+
+        private static bool HasBroadFace(Vector3 size)
+        {
+            float thickness = Mathf.Min(size.x, Mathf.Min(size.y, size.z));
+            return thickness > 0f && float.IsFinite(size.sqrMagnitude) &&
+                (size.x > thickness ? 1 : 0) + (size.y > thickness ? 1 : 0) + (size.z > thickness ? 1 : 0) == 2;
         }
 
         /// <summary>Creates one native physics driver at pool construction time. The player owns animation.</summary>

@@ -1,6 +1,6 @@
 {
   "name": "Yu5h1Lib.Motion.Fragments",
   "rootNamespace": "Yu5h1Lib",
-  "references": ["Yu5h1Lib.Common"],
+  "references": ["Yu5h1Lib.Common", "Yu5h1Lib.Motion.Particles"],
   "autoReferenced": true
 }

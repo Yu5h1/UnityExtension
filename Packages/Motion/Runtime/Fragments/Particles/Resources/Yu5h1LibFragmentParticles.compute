@@ -1,0 +1,51 @@
+// FragmentParticleWorld uploads impulses before integration and collects solved rigid poses in one batch.
+#pragma kernel ApplyImpulses
+#pragma kernel CollectPoses
+
+#define PARTICLE_WORLD_RIGID_GROUPS
+#include "../../../Particles/Shaders/ParticleWorldData.hlsl"
+
+struct FragmentImpulse
+{
+    float4 velocityAndStart;
+    float4 spinAndGroup;
+};
+
+struct FragmentPose
+{
+    float4 positionAndGroup;
+    float4 rotation;
+};
+
+StructuredBuffer<FragmentImpulse> _FragmentImpulses;
+RWStructuredBuffer<FragmentPose> _FragmentPoses;
+uint _FragmentCount;
+
+[numthreads(64, 1, 1)]
+void ApplyImpulses(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _FragmentCount)
+        return;
+    FragmentImpulse impulse = _FragmentImpulses[id.x];
+    float3 center = _Groups[(uint)impulse.spinAndGroup.w].massCenter.xyz;
+    for (uint m = 0; m < 4; m++)
+    {
+        uint i = (uint)impulse.velocityAndStart.w + m;
+        float3 offset = _Position[i].xyz - center;
+        float3 delta = impulse.velocityAndStart.xyz + cross(impulse.spinAndGroup.xyz, offset);
+        _Velocity[i] += float4(delta, 0);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void CollectPoses(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _FragmentCount)
+        return;
+    uint g = (uint)_FragmentImpulses[id.x].spinAndGroup.w;
+    ParticleRigidGroup group = _Groups[g];
+    FragmentPose pose;
+    pose.positionAndGroup = float4(group.massCenter.xyz + _SimulationOrigin, g);
+    pose.rotation = group.rotation;
+    _FragmentPoses[id.x] = pose;
+}

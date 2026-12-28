@@ -18,6 +18,7 @@ namespace Yu5h1Lib
 #endif
         [SerializeField, Inline] private FragmentData _data;
         [SerializeField] private FragmentMotion _motion;
+        [SerializeField] private FragmentParticleWorld _particleWorld;
         [SerializeField, Min(0f)] private float _speed = 3f;
         [SerializeField, Min(0f)] private float _spin = 180f;
         [SerializeField] private Vector3 _direction = Vector3.up * 0.5f;
@@ -44,6 +45,11 @@ namespace Yu5h1Lib
         public Component Source { get => _source as Component; set { if (_source != value) Release(); _source = value; } }
         public FragmentData Data { get => _data; set { if (_data != value) Release(); _data = value; } }
         public FragmentMotion Motion { get => _motion; set { if (_motion != value) Release(); _motion = value; } }
+        public FragmentParticleWorld ParticleWorld
+        {
+            get => _particleWorld;
+            set { if (_particleWorld != value) Release(); _particleWorld = value; }
+        }
         public float Speed { get => _speed; set => _speed = value; }
         public float Spin { get => _spin; set => _spin = value; }
         public Vector3 Direction { get => _direction; set => _direction = value; }
@@ -169,18 +175,27 @@ namespace Yu5h1Lib
             var adapter = _source == boundSource && _source is not IAdapterShell
                 ? binding : FragmentSourceResolver.Resolve(_source);
             if (!_data.Validate(adapter, _motion, out string error)) return Fail(error);
-            if (_motion == FragmentMotion.Physics3D && !SupportsRigidPose(adapter.Raw.transform))
+            bool particles = _motion == FragmentMotion.PhysicsParticles;
+            if ((_motion == FragmentMotion.Physics3D || particles) && !SupportsRigidPose(adapter.Raw.transform))
                 return Fail("Bake reflected, non-uniform or sheared geometry before using 3D physics.");
             var scene = gameObject.scene;
             if (!scene.isLoaded) return Fail("The fragment scene is unloading.");
-            var selected = FragmentStage.Get(scene, _data, _motion);
+            if (particles)
+            {
+                if (adapter.Raw.transform.lossyScale != Vector3.one)
+                    return Fail("Bake the source at unit scale for Physics Particles.");
+                if (!_particleWorld || !_particleWorld.isActiveAndEnabled || _particleWorld.gameObject.scene != scene)
+                    return Fail("Assign an active fragment particle world in this scene.");
+                if (!_particleWorld.Prepare()) return Fail(_particleWorld.LastError);
+            }
+            var selected = FragmentStage.Get(scene, _data, _motion, particles ? _particleWorld : null);
             if (selected == null) return Fail("The fragment stage is closing.");
             if (pool == selected && adapter == binding) return true;
 #if UNITY_EDITOR
             string issue = CheckRecipe?.Invoke(this);
             if (!string.IsNullOrEmpty(issue)) return Fail(issue);
 #endif
-            selected.Warm(_prewarm, _retained);
+            if (!selected.Warm(_prewarm, _retained)) return Fail("Insufficient fragment particle capacity for prewarm.");
             pool = selected;
             binding = adapter;
             boundSource = _source;

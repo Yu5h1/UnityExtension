@@ -12,14 +12,16 @@ namespace Yu5h1Lib
         internal readonly FragmentStage Stage;
         internal readonly Recycler<FragmentGroup> Groups;
         internal readonly FragmentMotion Motion;
+        internal readonly FragmentParticleWorld World;
         private readonly GameObject template;
         private readonly int bodies;
         private bool retired;
 
-        internal FragmentPool(FragmentStage stage, FragmentData data, FragmentMotion motion)
+        internal FragmentPool(FragmentStage stage, FragmentData data, FragmentMotion motion, FragmentParticleWorld world)
         {
             Stage = stage;
             Motion = motion;
+            World = world;
             template = data.Template;
             bodies = motion == FragmentMotion.Procedural ? 0 : data.PieceCount;
             Groups = new Recycler<FragmentGroup>(this, Create, group => group.Dispose()) { MaxAvailable = 0 };
@@ -27,10 +29,15 @@ namespace Yu5h1Lib
 
         private FragmentGroup Create() => new(this, template);
 
-        internal void Warm(int prewarm, int retained)
+        private bool HasSpace(int groups) => Motion != FragmentMotion.PhysicsParticles ||
+            World && World.Ready && groups <= (World.Capacity - World.ReservedCount) / bodies;
+
+        internal bool Warm(int prewarm, int retained)
         {
+            if (!HasSpace(prewarm - Groups.CountActive - Groups.CountAvailable)) return false;
             Groups.MaxAvailable = Mathf.Max(Groups.MaxAvailable, retained);
             Groups.Prewarm(prewarm - Groups.CountActive);
+            return true;
         }
 
         internal FragmentGroup Reserve(int capacity, int budget)
@@ -40,6 +47,7 @@ namespace Yu5h1Lib
             int parked = Groups.CountAvailable;
             do
             {
+                if (Groups.CountAvailable == 0 && !HasSpace(1)) return null;
                 group = Groups.Get();
                 if (group.Intact)
                 {
@@ -71,8 +79,8 @@ namespace Yu5h1Lib
     internal sealed class FragmentStage : MonoBehaviour
     {
         private static readonly Dictionary<Scene, FragmentStage> stages = new();
-        private readonly Dictionary<(FragmentData, int, FragmentMotion), FragmentPool> pools = new();
-        private readonly List<(FragmentData data, int version, FragmentMotion motion)> expired = new();
+        private readonly Dictionary<(FragmentData, int, FragmentMotion, FragmentParticleWorld), FragmentPool> pools = new();
+        private readonly List<(FragmentData, int, FragmentMotion, FragmentParticleWorld)> expired = new();
         private readonly List<FragmentGroup> active = new();
         private readonly List<(FragmentGroup group, int id)> pending = new();
         private bool closing;
@@ -82,7 +90,7 @@ namespace Yu5h1Lib
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Initialize() => stages.Clear();
 
-        internal static FragmentPool Get(Scene scene, FragmentData data, FragmentMotion motion)
+        internal static FragmentPool Get(Scene scene, FragmentData data, FragmentMotion motion, FragmentParticleWorld world)
         {
             if (!stages.TryGetValue(scene, out var stage) || !stage)
             {
@@ -96,11 +104,11 @@ namespace Yu5h1Lib
                 stages[scene] = stage;
             }
             if (stage.closing) return null;
-            var key = (data, data.Version, motion);
+            var key = (data, data.Version, motion, world);
             if (!stage.pools.TryGetValue(key, out var pool))
             {
                 stage.Prune(data);
-                pool = new FragmentPool(stage, data, motion);
+                pool = new FragmentPool(stage, data, motion, world);
                 stage.pools.Add(key, pool);
             }
             return pool;
@@ -109,7 +117,8 @@ namespace Yu5h1Lib
         private void Prune(FragmentData data)
         {
             foreach (var key in pools.Keys)
-                if (!key.Item1 || (key.Item1 == data && key.Item2 != data.Version))
+                if (!key.Item1 || (key.Item1 == data && key.Item2 != data.Version) ||
+                    (key.Item3 == FragmentMotion.PhysicsParticles && !key.Item4))
                     expired.Add(key);
             foreach (var key in expired)
             {

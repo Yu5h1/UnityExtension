@@ -24,7 +24,8 @@ namespace Yu5h1Lib
         {
             get
             {
-                if (!Root || Root.transform.childCount != Count) return false;
+                if (!Root || Root.transform.childCount != Count ||
+                    (pool.Motion == FragmentMotion.PhysicsParticles && (!pool.World || !pool.World.Ready))) return false;
                 foreach (var piece in pieces)
                     if (!piece.Intact) return false;
                 return true;
@@ -40,7 +41,7 @@ namespace Yu5h1Lib
             {
                 pieces = new FragmentPiece[Root.transform.childCount];
                 for (int i = 0; i < Count; i++)
-                    pieces[i] = new FragmentPiece(Root.transform.GetChild(i), pool.Motion);
+                    pieces[i] = new FragmentPiece(Root.transform.GetChild(i), pool.Motion, pool.World);
             }
             catch
             {
@@ -50,6 +51,15 @@ namespace Yu5h1Lib
         }
 
         internal bool Matches(int id) => id != 0 && id == Id;
+
+        internal int Push(Vector3 change)
+        {
+            if (!Intact || !float.IsFinite(change.sqrMagnitude)) return 0;
+            int count = 0;
+            foreach (var piece in pieces)
+                if (piece.Push(change)) ++count;
+            return count;
+        }
 
         internal void Stage(FragmentEffect effect, FragmentHit hit, FragmentSourceSnapshot snapshot)
         {
@@ -142,6 +152,8 @@ namespace Yu5h1Lib
 
         internal void Dispose()
         {
+            if (pieces != null)
+                foreach (var piece in pieces) piece?.Dispose();
             if (!Root) return;
             Root.SetActive(false);
             UnityEngine.Object.Destroy(Root);

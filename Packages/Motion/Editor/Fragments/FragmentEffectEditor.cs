@@ -101,6 +101,13 @@ namespace Yu5h1Lib.EditorExtension
 
             EditorGUILayout.Space();
             DrawMotion(data);
+            if ((FragmentMotion)Field("_motion").intValue == FragmentMotion.PhysicsParticles)
+            {
+                DrawProperty(Field("_particleWorld"));
+                EditorGUILayout.HelpBox("Four samples per box. Assign a persistent fragment particle world. " +
+                    "The preview shows initial trajectories only. These pieces do not collide with Unity rigidbodies.",
+                    MessageType.Info);
+            }
             DrawProperty(Field("_direction"));
             DrawProperty(Field("_speed"));
             DrawProperty(Field("_spin"));
@@ -224,7 +231,8 @@ namespace Yu5h1Lib.EditorExtension
                     return;
                 }
                 var labels = choices.Select(value => value == FragmentMotion.Physics2D ? "Rigidbody 2D" :
-                    value == FragmentMotion.Physics3D ? "Rigidbody 3D" : "Procedural").ToArray();
+                    value == FragmentMotion.Physics3D ? "Rigidbody 3D" :
+                    value == FragmentMotion.PhysicsParticles ? "Physics Particles" : "Procedural").ToArray();
                 var row = EditorGUILayout.GetControlRect();
                 var label = EditorGUI.BeginProperty(row, new GUIContent("Motion"), field);
                 int index = Array.IndexOf(choices, (FragmentMotion)field.intValue);

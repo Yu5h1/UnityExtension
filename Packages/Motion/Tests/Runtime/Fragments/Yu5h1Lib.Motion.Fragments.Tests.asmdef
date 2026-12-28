@@ -1,6 +1,6 @@
 {
   "name": "Yu5h1Lib.Motion.Fragments.Tests",
-  "references": ["Yu5h1Lib.Motion.Fragments", "Yu5h1Lib.Common", "UnityEngine.TestRunner", "UnityEditor.TestRunner"],
+  "references": ["Yu5h1Lib.Motion.Fragments", "Yu5h1Lib.Motion.Particles", "Yu5h1Lib.Common", "UnityEngine.TestRunner", "UnityEditor.TestRunner"],
   "overrideReferences": true,
   "precompiledReferences": ["nunit.framework.dll", "Yu5h1Lib.Runtime.dll"],
   "autoReferenced": false,

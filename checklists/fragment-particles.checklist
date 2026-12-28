@@ -1,0 +1,27 @@
+# 木箱物理與重用 Checklist
+
+Current round: `Packages/Motion/Documentation/Fragments.md#木箱的三種運動配置`.
+Needs: unity-editor
+
+Unity 6000.6.0f1。測試宿主使用現有 Core DLL，啟用 Motion、common 的 testables。比較程式及測量條件見 Packages/Motion/Documentation/FragmentCratePerformance.md。
+
+- [x] **1. 預切與兩組表演**
+  Outcome: 同一木箱可以切換三種物理配置並回收。
+  Checks:
+    - [x] **木板與碎屑**
+      - Action: 執行 FragmentCrateTests，切換三種模式及四種碎屑量，測試受擊、推動、重播與主板預約失敗。
+      - Expect: 12 組都用相同的 14 片主板與對應木屑。回收後活動數為零，拒絕時保留木箱。
+      - Observed: 首輪以 EditMode 的 yield 次數限制等待，曾在 GPU 讀回達到要求前結束。
+      - Resolved: 固定遊戲步長，獨立檢查物理步數和讀回，使用實際秒數限制。12 組與原版程序動畫對照均通過。
+    - [x] **粒子重設與保護**
+      - Action: 在有 Compute Shader 與非同步讀回的裝置執行 FragmentPlaybackTests，交替重借同一個四點群 100 次。
+      - Expect: 缺少場地、隱式綁定衝突或容量不足時拒絕。已取消的推力與讀回無法影響下次借用，丟棄損壞物件後能再借。
+      - Observed: 以幀數等待讀回會受無上限幀率影響。
+      - Resolved: 每輪至少等待三個有效步並比對位置、活動數與保留數。PlayMode 20 項含偏好設定回歸全數通過。
+
+- [x] **2. 有繪製的 Player 比較**
+  Outcome: 量測同一批幾何的穩態與密集重播成本，分辨可用的互動範圍。
+  Checks:
+    - [x] **三模式量測**
+      - Action: 依 FragmentCratePerformance.md 在 Windows IL2CPP Player 啟動三次，另執行一次開發版。按模式、木屑數和 run 分組核對。
+      - Expect: 正式版共 25,200 筆，單次每組有 700 幀。每輪回收後活動數為零，整幀、讀回與缺測指標分開報告。

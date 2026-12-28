@@ -65,6 +65,8 @@ namespace Yu5h1Lib
         public bool IsActive => group != null && group.Matches(Id);
         public GameObject Root => IsActive ? group.Root : null;
         public int PieceCount => IsActive ? group.Count : 0;
+        /// <summary>Applies a world-space velocity change to live 3D bodies in this generation only.</summary>
+        public int Push(Vector3 velocityChange) => IsActive ? group.Push(velocityChange) : 0;
         public bool Cancel() => IsActive && group.Finish(FragmentEnd.Cancelled);
     }
 }

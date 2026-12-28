@@ -70,8 +70,9 @@ namespace Yu5h1Lib.Tests
                 var effect = GetEffect(scene);
                 var data = effect.Data;
                 Assert.That(effect.Source, Is.SameAs(effect.GetComponent<MeshRenderer>()));
-                Assert.That(data.PieceCount, Is.GreaterThanOrEqualTo(4));
+                Assert.That(data.PieceCount, Is.EqualTo(14));
                 Assert.That(data.Supports(FragmentMotion.Physics3D), Is.True);
+                Assert.That(data.Supports(FragmentMotion.PhysicsParticles), Is.True);
                 Assert.That(data.Supports(FragmentMotion.Procedural), Is.True);
                 Assert.That(data.Supports(FragmentMotion.Physics2D), Is.False);
                 Assert.That(FragmentBaker.IsStale(data, effect.Source, effect.PiecesRoot, out var reason), Is.False, reason);
@@ -99,6 +100,7 @@ namespace Yu5h1Lib.Tests
                 }
                 Assert.That(vertex, Is.EqualTo(assembled.vertexCount));
                 Assert.That(sizes.Count, Is.GreaterThanOrEqualTo(4));
+                CheckChipLayouts(effect, opaque);
 
                 int notifications = 0;
                 effect.OnPrepared.AddListener(() => notifications++);
@@ -126,6 +128,54 @@ namespace Yu5h1Lib.Tests
             finally
             {
                 EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        private static void CheckChipLayouts(FragmentEffect effect, Material timber)
+        {
+            var crate = effect.GetComponent<FragmentCrateDemo>();
+            Assert.That(crate.DebrisEffect.enabled, Is.False);
+            Assert.That(crate.DebrisEffect.Source, Is.SameAs(effect.Source));
+            Assert.That(crate.DebrisEffect.ParticleWorld, Is.SameAs(effect.ParticleWorld));
+            Assert.That(effect.ParticleWorld.Capacity, Is.EqualTo(700));
+            Assert.That(FragmentCrateDemo.DebrisCounts, Is.EqualTo(new[] { 0, 32, 128, 512 }));
+            using var serialized = new SerializedObject(crate);
+            var sets = serialized.FindProperty("_sets");
+            Assert.That(sets.arraySize, Is.EqualTo(3));
+            var size = new Vector3(0.1f, 0.045f, 0.1f);
+            var positions = new List<Vector3>();
+            Mesh mesh = null;
+            for (int i = 0; i < sets.arraySize; ++i)
+            {
+                var item = sets.GetArrayElementAtIndex(i);
+                var data = (FragmentData)item.FindPropertyRelative("data").objectReferenceValue;
+                var pieces = (GameObject)item.FindPropertyRelative("pieces").objectReferenceValue;
+                Assert.That(data.PieceCount, Is.EqualTo(FragmentCrateDemo.DebrisCounts[i + 1]));
+                Assert.That(FragmentBaker.IsStale(data, effect.Source, pieces, out var reason), Is.False, reason);
+                Assert.That(data.Supports(FragmentMotion.Physics3D), Is.True);
+                Assert.That(data.Supports(FragmentMotion.PhysicsParticles), Is.True);
+                for (int j = 0; j < data.PieceCount; j++)
+                {
+                    var chip = data.Template.transform.GetChild(j);
+                    mesh ??= chip.GetComponent<MeshFilter>().sharedMesh;
+                    Assert.That(chip.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(mesh));
+                    Assert.That(chip.GetComponent<MeshRenderer>().sharedMaterial, Is.SameAs(timber));
+                    Assert.That(chip.GetComponent<BoxCollider>().size, Is.EqualTo(size));
+                    var at = chip.localPosition;
+                    if (j < positions.Count)
+                    {
+                        Assert.That(at, Is.EqualTo(positions[j]));
+                        continue;
+                    }
+                    Assert.That(Mathf.Abs(at.x) + size.x / 2, Is.LessThan(0.897f));
+                    Assert.That(Mathf.Abs(at.y) + size.y / 2, Is.LessThan(0.7f));
+                    Assert.That(Mathf.Abs(at.z) + size.z / 2, Is.LessThan(0.6f));
+                    var bounds = new Bounds(at, size);
+                    foreach (var previous in positions)
+                        if (bounds.Intersects(new Bounds(previous, size)))
+                            Assert.Fail($"Chip {j} intersects the chip at {previous}.");
+                    positions.Add(at);
+                }
             }
         }
 
@@ -161,6 +211,124 @@ namespace Yu5h1Lib.Tests
             yield return new EnterPlayMode();
             yield return ExerciseCrate();
             yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator ComparisonReusesBothGroupsAndRollsBackRejectedHits()
+        {
+            Build();
+            yield return new EnterPlayMode();
+            yield return ExerciseComparison();
+            yield return new ExitPlayMode();
+        }
+
+        private static IEnumerator ExerciseComparison()
+        {
+            string path = SessionState.GetString(FolderKey, "") + "/Fragment Crate.unity";
+            var scene = EditorSceneManager.LoadSceneInPlayMode(path,
+                new LoadSceneParameters(LoadSceneMode.Additive, LocalPhysicsMode.Physics3D));
+            yield return null;
+            var effect = GetEffect(scene);
+            var crate = effect.GetComponent<FragmentCrateDemo>();
+            var chips = crate.DebrisEffect;
+            var world = effect.ParticleWorld;
+            crate.ShowControls = false;
+            Assert.That(world.Ready, Is.False);
+            Assert.That(crate.Select(FragmentCrateMode.Rigidbody, 31), Is.False);
+            Assert.That(crate.Select(FragmentCrateMode.Rigidbody, 32), Is.True, crate.LastError);
+            effect.SetPool(0, 1, 1, 14);
+            Assert.That(crate.Strike(), Is.False, "The second reservation must exceed the shared stage budget.");
+            Assert.That(crate.LastError, Is.Not.Empty);
+            Assert.That(crate.DamageCount + crate.BreakCount + crate.ActivePieces + chips.ActiveCount, Is.Zero);
+            Assert.That(crate.Health, Is.EqualTo(FragmentCrateDemo.Integrity));
+            Assert.That(crate.GetComponent<Renderer>().enabled && crate.GetComponent<Collider>().enabled, Is.True);
+
+            bool gpu = SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback;
+            effect.Seed = 72;
+            foreach (FragmentCrateMode mode in Enum.GetValues(typeof(FragmentCrateMode)))
+            foreach (int count in FragmentCrateDemo.DebrisCounts)
+            {
+                bool particleBoards = mode == FragmentCrateMode.PhysicsParticles;
+                bool particleChips = mode != FragmentCrateMode.Rigidbody && count != 0;
+                int simulated = (particleBoards ? 14 : 0) + (particleChips ? count : 0);
+                string label = $"Crate {mode} boards=14 chips={count} particleGroups={simulated}";
+                Assert.That(crate.Select(mode, count), Is.True, crate.LastError);
+                Assert.That(effect.Motion == FragmentMotion.PhysicsParticles, Is.EqualTo(particleBoards));
+                Assert.That(chips.Motion == FragmentMotion.PhysicsParticles, Is.EqualTo(particleChips));
+                Assert.That(chips.enabled, Is.EqualTo(count != 0));
+                if (simulated > 0 && !gpu)
+                {
+                    Assert.That(crate.PrepareComparison(), Is.False);
+                    Assert.That(crate.Strike(), Is.False);
+                    Assert.That(crate.LastError, Is.Not.Empty);
+                    Assert.That(crate.ActivePieces + crate.DamageCount + crate.BreakCount, Is.Zero);
+                    Debug.Log($"{label} PASS unsupported GPU rejected, step={world.StepCount} readback={world.ReadbackStep}");
+                    continue;
+                }
+                Assert.That(crate.PrepareComparison(), Is.True, crate.LastError);
+                if (mode == FragmentCrateMode.Rigidbody)
+                    Assert.That(world.Ready, Is.False);
+                Assert.That(crate.Strike(), Is.True, crate.LastError);
+                Assert.That(crate.Strike(), Is.False);
+                Assert.That(crate.DamageCount, Is.EqualTo(1));
+                Assert.That(crate.BreakCount, Is.EqualTo(1));
+                Assert.That(crate.ActivePieces, Is.EqualTo(14 + count));
+                Assert.That(world.ActiveCount, Is.EqualTo(simulated));
+                var first = crate.Playback;
+                var second = crate.DebrisPlayback;
+                var boards = first.Root;
+                var debris = second.Root;
+                if (count != 0)
+                {
+                    Assert.That(debris.transform.parent, Is.SameAs(boards.transform.parent));
+                    Assert.That(chips.Seed, Is.EqualTo(effect.Seed));
+                    Assert.That(chips.Direction, Is.EqualTo(effect.Direction));
+                    Assert.That(chips.Speed, Is.EqualTo(effect.Speed));
+                    Assert.That(chips.Spin, Is.EqualTo(effect.Spin));
+                    Assert.That(chips.Duration, Is.EqualTo(effect.Duration));
+                }
+                Assert.That(crate.Push(), Is.EqualTo(14 + count));
+                scene.GetPhysicsScene().Simulate(0.02f);
+                int step = world.StepCount;
+                int readback = world.ReadbackStep;
+                int frame = Time.frameCount;
+                double began = Time.realtimeSinceStartupAsDouble;
+                string Progress() => $"{label} step={step}->{world.StepCount} readback={readback}->{world.ReadbackStep} " +
+                    $"frames={Time.frameCount - frame} wait={Time.realtimeSinceStartupAsDouble - began:F3}s";
+                if (simulated > 0)
+                {
+                    var piece = (particleChips ? debris : boards).transform.GetChild(0);
+                    var start = piece.position;
+                    float capture = Time.captureDeltaTime;
+                    try
+                    {
+                        Time.captureDeltaTime = Time.fixedDeltaTime;
+                        while (world.ReadbackStep < step + 3 && world.Ready &&
+                            Time.realtimeSinceStartupAsDouble - began < 5.0)
+                            yield return null;
+                    }
+                    finally
+                    {
+                        Time.captureDeltaTime = capture;
+                    }
+                    Assert.That(world.StepCount, Is.GreaterThanOrEqualTo(step + 3),
+                        $"{Progress()} FixedUpdate did not advance. {world.LastError}");
+                    Assert.That(world.ReadbackStep, Is.GreaterThanOrEqualTo(step + 3),
+                        $"{Progress()} GPU readback did not finish. {world.LastError}");
+                    Assert.That(Vector3.Distance(start, piece.position), Is.GreaterThan(0.001f), Progress());
+                }
+                Assert.That(crate.Replay(mode, count), Is.True, crate.LastError);
+                Assert.That(crate.Playback.Root, Is.SameAs(boards));
+                Assert.That(crate.DebrisPlayback.Root, Is.SameAs(debris));
+                Assert.That(first.Cancel() || second.Cancel(), Is.False);
+                Assert.That(crate.ActivePieces, Is.EqualTo(14 + count));
+                crate.ResetCrate();
+                Assert.That(world.ActiveCount + crate.ActivePieces + crate.Push(), Is.Zero);
+                Assert.That(crate.GetComponent<Renderer>().enabled && crate.GetComponent<Collider>().enabled, Is.True);
+                Debug.Log($"{Progress()} PASS");
+            }
+            if (gpu)
+                Assert.That(world.ReservedCount, Is.EqualTo(14 + 32 + 128 + 512));
         }
 
         /// <summary>Translation and rotation of an intact crate cannot increase distances between board centres.</summary>

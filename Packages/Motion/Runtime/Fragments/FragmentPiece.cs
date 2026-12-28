@@ -35,6 +35,7 @@ namespace Yu5h1Lib
             get
             {
                 if (!transform || !renderer || (mode != FragmentMotion.Procedural && !body)) return false;
+                if (motion is FragmentParticleBody particle && !particle.Intact) return false;
                 if (sprite ? !image : !filter || !mesh) return false;
                 foreach (var contact in contacts)
                     if (!contact.Collider) return false;
@@ -42,7 +43,7 @@ namespace Yu5h1Lib
             }
         }
 
-        internal FragmentPiece(Transform piece, FragmentMotion mode)
+        internal FragmentPiece(Transform piece, FragmentMotion mode, FragmentParticleWorld world)
         {
             this.mode = mode;
             transform = piece;
@@ -74,10 +75,11 @@ namespace Yu5h1Lib
                     colors[i] = material && material.HasProperty(colorIds[i]) ? material.GetColor(colorIds[i]) : Color.white;
                 }
             }
-            if (mode == FragmentMotion.Physics3D) body = piece.GetComponent<Rigidbody>();
+            if (mode == FragmentMotion.Physics3D || mode == FragmentMotion.PhysicsParticles) body = piece.GetComponent<Rigidbody>();
             if (mode == FragmentMotion.Physics2D) body = piece.GetComponent<Rigidbody2D>();
             contacts = FragmentContact.Capture(piece);
             motion = mode == FragmentMotion.Procedural ? new FragmentArc(piece) :
+                mode == FragmentMotion.PhysicsParticles ? world.Rent(piece) :
                 FragmentData.CreateMotion(mode, piece.gameObject);
             motion.Stop();
         }
@@ -100,7 +102,7 @@ namespace Yu5h1Lib
             bool changed = current.Count != materials.Length;
             for (int i = 0; !changed && i < materials.Length; i++) changed = current[i] != materials[i];
             if (changed) renderer.sharedMaterials = materials;
-            foreach (var contact in contacts) contact.Restore(mode != FragmentMotion.Procedural);
+            foreach (var contact in contacts) contact.Restore(mode == FragmentMotion.Physics2D || mode == FragmentMotion.Physics3D);
             tint = snapshot.Color;
             ApplyOpacity(1f);
             FragmentLaunch.Calculate(hit, transform.position, effect.Seed, index, effect.Speed, effect.Spin,
@@ -110,6 +112,16 @@ namespace Yu5h1Lib
         }
 
         internal void Begin() => motion.Begin(velocity, spin);
+
+        internal bool Push(Vector3 change)
+        {
+            if (motion is FragmentParticleBody particle) particle.Push(change);
+            else if (body is Rigidbody rigid && !rigid.isKinematic) rigid.AddForce(change, ForceMode.VelocityChange);
+            else return false;
+            return true;
+        }
+
+        internal void Dispose() => (motion as System.IDisposable)?.Dispose();
 
         internal void Tick(float elapsed, float alpha)
         {
