@@ -1,0 +1,37 @@
+# 多群組碎片 Checklist
+
+Current round: `Packages/Motion/Documentation/Fragments.md#單一元件管理多組碎片`.
+Needs: unity-editor
+
+Unity 6000.6.0f1，啟用 Motion、common 的 testables。使用支援 Compute Shader 和非同步讀回的裝置。單組介面仍以 0 代表主組。
+
+- [x] **1. 製作與相容性**
+  Outcome: 同一來源可管理多套預切資料與運動設定。
+  Checks:
+    - [x] **烘焙與編輯**
+      - Action: 執行 FragmentAuthoringTests，新增與移除附加組，測試 Undo、Redo、獨立烘焙、重新載入 Prefab、過期檢查及預覽。
+      - Expect: 原始欄位與群組保持獨立。停用的資料不阻擋預覽，但清除前仍顯示其引用。可區分繼承設定、覆寫設定及提早退場。
+    - [x] **單一木箱**
+      - Action: 執行 FragmentCrateTests，生成場景並檢查舊版木箱。另用 3afdf2d 的 FragmentCrateBenchmark.cs 在獨立專案編譯。
+      - Expect: 新木箱只有一個 Effect。既有單組木箱可重播，既有木屑模板和手動設定保留，舊量測程式能讀取木屑池與根節點。
+
+- [x] **2. 一次命中與回收**
+  Outcome: 必選組全數取得才提交。整場只回收一次。
+  Checks:
+    - [x] **容量與失敗重試**
+      - Action: 執行 FragmentPlaybackTests 和 FragmentCrateTests。給 14 片木板與 32 片木屑 45 片的預算。再以容量 1 的粒子世界測試必選預熱失敗、無預熱借用失敗、選填轉換與重試。
+      - Expect: 失敗不扣血、不隱藏來源、不觸發播放與回收。原池可重用，必選組優先。錯誤的選填資料會明確報錯。
+      - Observed: 審查發現無預熱借用失敗與閒置選填粒子可能占住下一輪必選容量。
+      - Resolved: 預檢同場地必選預熱量，放棄本次新增的冷借用，為閒置選填粒子分池。新增預熱 0 與 1 的失敗重試測試，兩種均通過。
+    - [x] **事件與生命週期**
+      - Action: 在 OnPrepared 中啟用缺少資料的組。再測試來源停用、主組先退、回收時重新播放、損毀額外組、場景卸載與舊識別。
+      - Expect: 準備中變更綁定不會誤提交。只在最後一組自然結束時完成，取消只回收，舊識別無法影響重播。
+      - Observed: 首版在通知準備完成之前取樣設定，事件內變更群組可能沿用舊設定。
+      - Resolved: 事件後重新解析，拒絕已變更的綁定。含偏好設定回歸的 PlayMode 28 項全數通過。
+
+- [x] **3. 有繪製的 Player**
+  Outcome: 單一元件可完成三種模式及四種木屑數量的實際推動與重播。
+  Checks:
+    - [x] **Windows IL2CPP**
+      - Action: 依 FragmentCratePerformance.md 建置並執行一次正式版，對照各組 600 個一般幀及 100 個重播幀。
+      - Expect: 12 組合計 8,400 筆。各組 14 片木板與指定木屑全部受第二次推力，回收後無活動群組，結束時 errors=0。

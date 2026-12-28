@@ -1,7 +1,9 @@
 // One fingerprint check for the Inspector, Editor playback and the scenes processed for a player.
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEngine;
 using UnityEngine.SceneManagement;
 
 namespace Yu5h1Lib.EditorExtension
@@ -14,13 +16,33 @@ namespace Yu5h1Lib.EditorExtension
         [InitializeOnLoadMethod]
         private static void Register() => FragmentEffect.CheckRecipe = Check;
 
+        internal static string Label(int index, string name) =>
+            name.IsEmpty() ? $"Group {index + 1}" : $"Group {index + 1} ({name})";
+
+        internal static IEnumerable<(string Label, FragmentData Data, GameObject Root, FragmentMotion Motion,
+            FragmentGroupSettings Settings)> Groups(FragmentEffect effect, bool includeDisabled = false)
+        {
+            yield return ("Primary group", effect.Data, effect.PiecesRoot, effect.Motion, null);
+            var groups = effect.AdditionalGroups;
+            for (int i = 0; i < groups.Length; i++)
+            {
+                var group = groups[i];
+                if (group == null || !group.Enabled && !includeDisabled) continue;
+                yield return (Label(i, group.Name), group.Data, group.PiecesRoot, group.Motion, group);
+            }
+        }
+
         internal static string Check(FragmentEffect effect)
         {
-            if (!effect || !effect.PiecesRoot || !effect.Data)
-                return null;
-            if (!FragmentBaker.IsStale(effect.Data, effect.Source, effect.PiecesRoot, out string reason))
-                return null;
-            return $"{reason} Check the inputs and bake the fragment data again.";
+            if (!effect) return null;
+            List<string> issues = null;
+            foreach (var group in Groups(effect))
+            {
+                if (!group.Root) continue;
+                if (FragmentBaker.IsStale(group.Data, effect.Source, group.Root, out string reason))
+                    (issues ??= new()).Add($"{group.Label} — {reason}");
+            }
+            return issues == null ? null : string.Join("\n", issues) + "\nCheck the inputs and bake the fragment data again.";
         }
 
         public void OnProcessScene(Scene scene, BuildReport report)

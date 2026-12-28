@@ -1,6 +1,6 @@
 # 碎片表演
 
-在 Unity 6000.6 中，由 `FragmentEffect` 接收命中、借出整組並發送事件。物件能否被破壞、何時隱藏與重生，仍由遊戲決定。首版使用預切分片，沒有執行期切割。
+在 Unity 6000.6 中，一個 `FragmentEffect` 接收一次命中，共用同一個來源，管理一組或多組預切碎片。每組可選不同運動方式，整場共用事件與播放識別。遊戲決定物件能否被破壞、何時隱藏與重生。執行期不切割幾何。
 
 ## 試玩木箱
 
@@ -19,7 +19,9 @@
 | Physics Particles | Motion 四點剛體群 | Motion 四點剛體群 | 同一個粒子世界與地板代理。大木板的邊和中心可能穿過其他物件，僅作試驗 |
 | Hybrid | Rigidbody | Motion 四點剛體群 | 木板和木屑各自接觸地面，兩個世界彼此沒有碰撞或力的交換 |
 
-每個木箱由兩個 `FragmentEffect` 共用完整外觀。主板和木屑各自保留一組，套用同一命中、種子與方向。零片時停用木屑入口。呼叫 `Select(mode, count)` → `PrepareComparison()` → `Strike()` → `Push()` → `ResetCrate()`。木屑會先試播，主板遭拒時木屑也會取消。遊戲判定請訂閱木箱的 `Broken`，個別表演的 `OnPlay` 只代表該組開始。量測條件與結果見[木箱效能實測](FragmentCratePerformance.md)。
+新木箱場景只有一個 `FragmentEffect`。主組是木板，Group 1 是木屑，零片時停用 Group 1。兩組共用命中、種子與方向。量測時啟用的組都必選，任何一組借不到，木箱保留外觀、碰撞和血量。遊戲判定請訂閱木箱的 `Broken`，整場開始時只收到一次 `OnPlay`。
+
+程式流程為 `Select(mode, count)` → `PrepareComparison()` → `Strike()` → `Push()` → `ResetCrate()`。舊版帶有三套木屑的範例會在 Awake 沿用原模板，保留原場景與停用的子物件。只含 14 片木板的舊範例可繼續單組播放。舊的量測程式仍可讀取木屑根節點及池數量。自訂程式若依賴舊版型別或單獨取消木屑，請改用下方整場 API。量測條件與結果見[木箱效能實測](FragmentCratePerformance.md)。
 
 ### 設定 Physics Particles
 
@@ -39,6 +41,16 @@
 5. **Bake…** → 在 Assets 內選擇輸出位置 → **Check**。保留原始預切組，播放使用產出的 FragmentData 與 Prefab。輸入變更後用 **Rebuild…**。支援多個來源共用同一份資料，來源圖形、Sprite 繪製模式及非 Simple 尺寸須相符。
 6. 選擇 **Motion** → 設定方向、速度、自旋與種子 → 設定 **Lifetime** 及 **Pool**。切換到相容運動無須重新烘焙。若要清除，先用 **Clear…** 檢視受影響的引用，確認不再使用生成資料後才繼續。清除會移除生成的 Prefab 及所屬子資產，保留資料容器與手工分片。
 
+## 單一元件管理多組碎片
+
+1. 先完成主組的預切與設定。原本的 Data、Motion、Pool 和事件欄位沿用，既有場景無須重存。主組固定啟用且必選。
+2. 於 **Fragment Effect → Add Group** 建立額外組。填寫 **Name**、**Pieces Root**，分別烘焙所需的資料，或指定已烘焙的 **Data**。所有組必須符合相同來源。**Remove Group** 只移除元件上的設定。刪除生成資產前，用 **Clear…** 檢視引用，停用組也列入。
+3. 每組各選 **Motion**。例如主組選 **Physics 3D**，木屑選 **Physics Particles** 並指派 **Particle World**，煙塵模型可用 **Procedural**。各組分別設定 **Prewarm**、**Retained** 和 **Capacity**。共用的 **Body Budget** 限制場景中活動的物理碎片總數，程序動畫不占用。
+4. 不勾選 **Override Launch** 時，額外組沿用主組的速度、自旋、方向與種子。勾選 **Override Lifetime** 可讓木屑提早退場，同時保留持續互動的木板。用 **Preview** 看各組的軌跡與退場時間，接觸、淡出與實際 GPU 讀回請在 Play Mode 檢查。
+5. **Enabled** 關閉時完全略過該組。勾選 **Optional** 後，只在池、場景剛體預算或粒子空間不足時省略此組。配置錯誤、缺少場地、裝置不支援或已過期的 Editor 配方仍會阻止整場播放。先處理必選組，再依欄位順序借用選填組。
+
+主組編號為 0，`AdditionalGroups[0]` 對應 `playback.GetGroup(1)`。編號保留到這次播放結束，停用、省略或已退場的組會傳回無效檢視。編輯陣列時，請留意移除組別會改變後方索引。每次播放只取樣一次來源與命中，已飛出的碎片不隨設定變更而重新分組。
+
 ## 接入遊戲
 
 由持有者保留本次 `FragmentPlayback`。下例的 `effect` 是目標上已配置的元件，`target` 是擊破時要停用的完整物件。
@@ -51,9 +63,10 @@ else
     Debug.LogWarning(effect.LastError, target);
 ```
 
-- 掛上事件後呼叫 `Prepare()` 或讓元件在 Start 預熱。`OnPrepared` 每次成功綁定通知一次。停用或 `Release()` 會解除綁定，已飛出的整組繼續播放。
+- 掛上事件後呼叫 `Prepare()` 或讓元件在 Start 預熱。`OnPrepared` 每次成功綁定通知一次。請在準備前完成群組配置。若監聽器改變綁定，本次拒絕播放。停用或 `Release()` 會解除綁定，已飛出的各組繼續播放。
 - `TryPlay` 先檢查、借用與取樣，再同步執行呼叫端的動作。這個動作應一次完成，不可丟出例外或卸載場景。啟動後 `OnPlay` 傳出識別。一般 UnityEvent 可直接接 `Play()`，隱藏目標時仍須自行安排遊戲邏輯。
 - 速度用 m/s，Inspector 自旋用度/秒，`FragmentHit.angularVelocity` 用弧度/秒。`strength` 是額外飛散量的倍率。初速會加上來源線速度與繞 `center` 的點速度。2D 只採用平面速度及 Z 軸自旋。
-- `Duration` 含最後 `Fade` 秒，曲線由 0 到 1 表示透明度增加。世界表演跟隨遊戲時間。自然結束先通知 `OnComplete`，清理後再通知 `OnRecycled`。勾選 `Hold` 時由場地重設呼叫 `current.Cancel()`。取消和卸載只通知回收，過期識別再次取消無效。
-- 同一場景按資料、版本和運動分池。粒子模式也依所選場地分池。共用時建議使用一致的池設定。預熱不得超過保留量或同時使用上限。共用池採用要求過的最大保留量。每次借用以呼叫者的 Capacity 檢查該池活動組數，以 Body Budget 檢查場景活動剛體總數。滿載會拒絕整次破壞，原物件由呼叫端保留。每個元件同時只播一組。
+- `Duration` 含最後 `Fade` 秒，曲線由 0 到 1 表示透明度增加。各組依遊戲時間獨立退場，最後一組自然結束時才通知一次 `OnComplete`，清理後再通知一次 `OnRecycled`。有任何組勾選 `Hold` 時，重設請呼叫 `current.Cancel()`。取消、組件損壞或卸載只通知回收。過期識別不能取消或推動下一次播放。
+- 同一場景按資料、版本、運動方式和組別編號分池。粒子模式也依場地與是否選填分池。共用時建議採一致設定，保留量取要求過的最大值，預熱不得超過保留量或同時使用上限。必選組需要空間時，可釋出同場地的閒置選填粒子。切換配方、停用群組與解除綁定都可能留下已預熱的必選池，請為所有保留中的模板配置足夠粒子容量。
+- 每個元件同時只播一場。`current.Root`、`effect.ActiveCount` 和 `effect.AvailableCount` 保留主組語意。主組退場後，`Root` 可能已空，請依 `current.IsActive` 判斷整場是否仍在播放。`ActiveGroupCount` 和 `PieceCount` 合計仍在場的組數和片數。`GetGroup(i)` 讀取當次組別，`GetActiveCount(i)`、`GetAvailableCount(i)` 查目前綁定的共用池。`LastSkippedGroupCount` 顯示成功開播時因容量省略的組數。
 - 請把借出的 Root 視為暫用。`current.Push(velocityChange)` 對這一輪的 3D 剛體或粒子群施加世界座標速度變化，回傳受影響的片數。避免改寫階層、共享網格或材質。更新接線前先確認失敗時不會停用來源。Skin 和 UI 碎片未接入此版本。

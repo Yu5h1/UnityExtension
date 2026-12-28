@@ -84,7 +84,7 @@ namespace Yu5h1Lib
             motion.Stop();
         }
 
-        internal void Stage(FragmentSourceSnapshot snapshot, FragmentEffect effect, FragmentHit hit, int index)
+        internal void Stage(FragmentSourceSnapshot snapshot, in FragmentPlaybackSettings settings, FragmentHit hit, int index)
         {
             transform.SetLocalPositionAndRotation(position, rotation);
             transform.localScale = scale;
@@ -105,8 +105,8 @@ namespace Yu5h1Lib
             foreach (var contact in contacts) contact.Restore(mode == FragmentMotion.Physics2D || mode == FragmentMotion.Physics3D);
             tint = snapshot.Color;
             ApplyOpacity(1f);
-            FragmentLaunch.Calculate(hit, transform.position, effect.Seed, index, effect.Speed, effect.Spin,
-                effect.Direction, out velocity, out spin);
+            FragmentLaunch.Calculate(hit, transform.position, settings.Seed, index, settings.Speed, settings.Spin,
+                settings.Direction, out velocity, out spin);
             if (!float.IsFinite(velocity.sqrMagnitude + spin.sqrMagnitude))
                 throw new System.ArgumentException("The hit produces non-finite velocities.");
         }

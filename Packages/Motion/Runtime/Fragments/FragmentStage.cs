@@ -15,13 +15,17 @@ namespace Yu5h1Lib
         internal readonly FragmentParticleWorld World;
         private readonly GameObject template;
         private readonly int bodies;
+        internal int Bodies => bodies;
+        internal readonly bool Reclaimable;
         private bool retired;
 
-        internal FragmentPool(FragmentStage stage, FragmentData data, FragmentMotion motion, FragmentParticleWorld world)
+        internal FragmentPool(FragmentStage stage, FragmentData data, FragmentMotion motion, FragmentParticleWorld world,
+            bool reclaimable)
         {
             Stage = stage;
             Motion = motion;
             World = world;
+            Reclaimable = reclaimable;
             template = data.Template;
             bodies = motion == FragmentMotion.Procedural ? 0 : data.PieceCount;
             Groups = new Recycler<FragmentGroup>(this, Create, group => group.Dispose()) { MaxAvailable = 0 };
@@ -40,17 +44,19 @@ namespace Yu5h1Lib
             return true;
         }
 
-        internal FragmentGroup Reserve(int capacity, int budget)
+        internal FragmentGroup Reserve(int capacity, int budget, bool optional)
         {
             if (retired || Groups.CountActive >= capacity || (bodies > 0 && Stage.BodyCount > budget - bodies)) return null;
             FragmentGroup group;
             int parked = Groups.CountAvailable;
             do
             {
-                if (Groups.CountAvailable == 0 && !HasSpace(1)) return null;
+                bool cold = Groups.CountAvailable == 0;
+                if (cold && !HasSpace(1) && (optional || !Stage.MakeRoom(World, bodies))) return null;
                 group = Groups.Get();
                 if (group.Intact)
                 {
+                    group.Cold = cold;
                     Stage.BodyCount += bodies;
                     return group;
                 }
@@ -79,10 +85,10 @@ namespace Yu5h1Lib
     internal sealed class FragmentStage : MonoBehaviour
     {
         private static readonly Dictionary<Scene, FragmentStage> stages = new();
-        private readonly Dictionary<(FragmentData, int, FragmentMotion, FragmentParticleWorld), FragmentPool> pools = new();
-        private readonly List<(FragmentData, int, FragmentMotion, FragmentParticleWorld)> expired = new();
-        private readonly List<FragmentGroup> active = new();
-        private readonly List<(FragmentGroup group, int id)> pending = new();
+        private readonly Dictionary<(FragmentData, int, FragmentMotion, FragmentParticleWorld, int, bool), FragmentPool> pools = new();
+        private readonly List<(FragmentData, int, FragmentMotion, FragmentParticleWorld, int, bool)> expired = new();
+        private readonly List<FragmentPerformance> active = new();
+        private readonly List<(FragmentPerformance play, int id)> pending = new();
         private bool closing;
         internal Transform Parking { get; private set; }
         internal int BodyCount { get; set; }
@@ -90,7 +96,8 @@ namespace Yu5h1Lib
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Initialize() => stages.Clear();
 
-        internal static FragmentPool Get(Scene scene, FragmentData data, FragmentMotion motion, FragmentParticleWorld world)
+        internal static FragmentPool Get(Scene scene, FragmentData data, FragmentMotion motion, FragmentParticleWorld world,
+            int slot, bool optional)
         {
             if (!stages.TryGetValue(scene, out var stage) || !stage)
             {
@@ -104,11 +111,13 @@ namespace Yu5h1Lib
                 stages[scene] = stage;
             }
             if (stage.closing) return null;
-            var key = (data, data.Version, motion, world);
+            // Keep optional GPU caches distinct so a failed bind cannot change another pool's priority.
+            bool reclaimable = optional && motion == FragmentMotion.PhysicsParticles;
+            var key = (data, data.Version, motion, world, slot, reclaimable);
             if (!stage.pools.TryGetValue(key, out var pool))
             {
                 stage.Prune(data);
-                pool = new FragmentPool(stage, data, motion, world);
+                pool = new FragmentPool(stage, data, motion, world, reclaimable);
                 stage.pools.Add(key, pool);
             }
             return pool;
@@ -128,15 +137,34 @@ namespace Yu5h1Lib
             expired.Clear();
         }
 
-        internal void Add(FragmentGroup group) => active.Add(group);
-        internal void Remove(FragmentGroup group) => active.Remove(group);
+        internal void Add(FragmentPerformance play) => active.Add(play);
+        internal void Remove(FragmentPerformance play) => active.Remove(play);
+
+        /// <summary>Only idle, optional-only caches can yield GPU space to a required request.</summary>
+        internal bool MakeRoom(FragmentParticleWorld world, long needed)
+        {
+            if (!world || !world.Ready || needed > world.Capacity) return false;
+            long free = world.Capacity - world.ReservedCount;
+            if (free >= needed) return true;
+            foreach (var pool in pools.Values)
+                if (pool.Reclaimable && pool.World == world)
+                    free += (long)pool.Bodies * pool.Groups.CountAvailable;
+            if (free < needed) return false;
+            foreach (var pool in pools.Values)
+            {
+                if (!pool.Reclaimable || pool.World != world) continue;
+                pool.Groups.Clear();
+                if (world.Capacity - world.ReservedCount >= needed) return true;
+            }
+            return false;
+        }
 
         private void Update()
         {
             pending.Clear();
-            foreach (var group in active) pending.Add((group, group.Id));
-            foreach (var (group, id) in pending)
-                if (group.Matches(id)) group.Tick(Time.deltaTime);
+            foreach (var play in active) pending.Add((play, play.Id));
+            foreach (var (play, id) in pending)
+                if (play.Matches(id)) play.Tick(Time.deltaTime);
             pending.Clear();
         }
 

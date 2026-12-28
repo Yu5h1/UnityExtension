@@ -15,28 +15,35 @@ namespace Yu5h1Lib.EditorExtension
         private FragmentPreview _preview;
         private string _issue;
         private string _stale;
+        private string _validation;
         private bool _checkInputs = true;
         private GameObject _chooseFrom;
 
         private void OnEnable()
         {
-            EditorApplication.projectChanged += Invalidate;
+            EditorApplication.projectChanged += ResetPreview;
             EditorApplication.hierarchyChanged += Invalidate;
-            Undo.undoRedoPerformed += Invalidate;
+            Undo.undoRedoPerformed += ResetPreview;
             EditorApplication.playModeStateChanged += PlayModeChanged;
         }
 
         protected override void OnDisable()
         {
-            EditorApplication.projectChanged -= Invalidate;
+            EditorApplication.projectChanged -= ResetPreview;
             EditorApplication.hierarchyChanged -= Invalidate;
-            Undo.undoRedoPerformed -= Invalidate;
+            Undo.undoRedoPerformed -= ResetPreview;
             EditorApplication.playModeStateChanged -= PlayModeChanged;
             Restore();
             base.OnDisable();
         }
 
-        private void PlayModeChanged(PlayModeStateChange _) => Restore();
+        private void PlayModeChanged(PlayModeStateChange _) => ResetPreview();
+
+        private void ResetPreview()
+        {
+            Restore();
+            Invalidate();
+        }
 
         private void Restore()
         {
@@ -57,76 +64,16 @@ namespace Yu5h1Lib.EditorExtension
             serializedObject.Update();
             DrawMonoScript();
             DrawSource();
+            var groups = Field("_additionalGroups");
             EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Fragmentation", EditorStyles.boldLabel);
-            DrawProperty(Field("_piecesRoot"));
-            DrawProperty(Field("_data"));
-            DrawProperty(Field("_seed"));
-            if (serializedObject.ApplyModifiedProperties())
-            {
-                Restore();
-                Invalidate();
-            }
-
-            var data = targetObject.Data;
-            var source = targetObject.Source;
-            var root = targetObject.PiecesRoot;
-            if (data)
-                EditorGUILayout.LabelField($"{data.PieceCount} pieces    /    revision {data.Version}", EditorStyles.miniLabel);
-            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                using (new EditorGUI.DisabledScope(!source || !root))
-                    if (GUILayout.Button(data ? "Rebuild…" : "Bake…"))
-                        Bake(source, root, data);
-                using (new EditorGUI.DisabledScope(!data || !source || !root))
-                    if (GUILayout.Button("Check"))
-                        Invalidate();
-                using (new EditorGUI.DisabledScope(!data || FragmentBaker.GeneratedAssets(data).Length == 0))
-                    if (GUILayout.Button("Clear…"))
-                        Clear(data);
-            }
-
-            if (_checkInputs)
-            {
-                _stale = FragmentRecipeCheck.Check(targetObject);
-                _checkInputs = false;
-            }
-            if (!_stale.IsEmpty())
-                EditorGUILayout.HelpBox(_stale, MessageType.Warning);
-            if (!_issue.IsEmpty())
-                EditorGUILayout.HelpBox(_issue, MessageType.Warning);
-            if (!source || !data)
-                EditorGUILayout.HelpBox("Assign a source and baked data, or select a pre-cut group to bake.", MessageType.Info);
-
-            EditorGUILayout.Space();
-            DrawMotion(data);
-            if ((FragmentMotion)Field("_motion").intValue == FragmentMotion.PhysicsParticles)
-            {
-                DrawProperty(Field("_particleWorld"));
-                EditorGUILayout.HelpBox("Four samples per box. Assign a persistent fragment particle world. " +
-                    "The preview shows initial trajectories only. These pieces do not collide with Unity rigidbodies.",
-                    MessageType.Info);
-            }
-            DrawProperty(Field("_direction"));
-            DrawProperty(Field("_speed"));
-            DrawProperty(Field("_spin"));
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Lifetime", EditorStyles.boldLabel);
-            DrawProperty(Field("_hold"));
-            if (!Field("_hold").boolValue)
-            {
-                DrawProperty(Field("_duration"));
-                DrawProperty(Field("_fade"));
-                if (Field("_fade").floatValue > 0)
-                    DrawProperty(Field("_fadeCurve"));
-            }
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Pool", EditorStyles.boldLabel);
-            DrawProperty(Field("_prewarm"));
-            DrawProperty(Field("_retained"));
-            DrawProperty(Field("_capacity"));
+            EditorGUILayout.LabelField(groups.arraySize == 0 ? "Fragmentation" : "Primary group", EditorStyles.boldLabel);
+            DrawGroup(null);
+            DrawAdditionalGroups(groups);
+            if (groups.arraySize != 0)
+                EditorGUILayout.LabelField("All groups", EditorStyles.boldLabel);
             DrawProperty(Field("_bodyBudget"));
+            if (GUILayout.Button("Add Group", EditorStyles.miniButton))
+                AddGroup(groups);
             var events = Field("_onPrepared");
             events.isExpanded = EditorGUILayout.Foldout(events.isExpanded, "Events", true);
             if (events.isExpanded)
@@ -137,8 +84,10 @@ namespace Yu5h1Lib.EditorExtension
                 DrawProperty(Field("_onRecycled"));
             }
             if (serializedObject.ApplyModifiedProperties())
-                Restore();
+                ResetPreview();
 
+            if (!_issue.IsEmpty())
+                EditorGUILayout.HelpBox(_issue, MessageType.Warning);
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 if (!targetObject.LastError.IsEmpty())
@@ -146,18 +95,159 @@ namespace Yu5h1Lib.EditorExtension
                 return;
             }
 
-            if (!data || !source || !_stale.IsEmpty())
+            if (_checkInputs)
             {
-                Restore();
-                return;
+                _stale = FragmentRecipeCheck.Check(targetObject);
+                _validation = ValidatePreview(targetObject);
+                _checkInputs = false;
             }
-            if (!data.Validate(FragmentSourceResolver.Resolve(source), targetObject.Motion, out string error))
+            if (!_stale.IsEmpty())
+                EditorGUILayout.HelpBox(_stale, MessageType.Warning);
+            else if (!_validation.IsEmpty())
+                EditorGUILayout.HelpBox(_validation, MessageType.Warning);
+            if (_stale.IsEmpty() && _validation.IsEmpty())
+                DrawPreview();
+            else
+                Restore();
+        }
+
+        internal static string ValidatePreview(FragmentEffect effect)
+        {
+            if (!effect.Source)
+                return "Assign a source to preview the fragments.";
+            var adapter = FragmentSourceResolver.Resolve(effect.Source);
+            foreach (var group in FragmentRecipeCheck.Groups(effect))
             {
-                EditorGUILayout.HelpBox(error, MessageType.Error);
-                Restore();
-                return;
+                if (!group.Data)
+                    return $"{group.Label} — Assign baked data or select a pre-cut group to bake.";
+                if (!group.Data.Validate(adapter, group.Motion, out string error))
+                    return $"{group.Label} — {error}";
             }
-            DrawPreview();
+            return null;
+        }
+
+        private void DrawAdditionalGroups(SerializedProperty groups)
+        {
+            EditorGUILayout.Space();
+            for (int i = 0; i < groups.arraySize; i++)
+            {
+                var group = groups.GetArrayElementAtIndex(i);
+                var name = group.FindPropertyRelative(nameof(FragmentGroupSettings.Name));
+                var enabled = group.FindPropertyRelative(nameof(FragmentGroupSettings.Enabled));
+                var optional = group.FindPropertyRelative(nameof(FragmentGroupSettings.Optional));
+                string state = !enabled.boolValue ? " · Disabled" : optional.boolValue ? " · Optional" : "";
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    group.isExpanded = EditorGUILayout.Foldout(group.isExpanded,
+                        FragmentRecipeCheck.Label(i, name.stringValue) + state, true);
+                    if (!group.isExpanded) continue;
+                    DrawProperty(name);
+                    DrawProperty(enabled);
+                    using (new EditorGUI.DisabledScope(!enabled.boolValue))
+                    {
+                        EditorGUILayout.PropertyField(optional, new GUIContent("Optional",
+                            "Skip this group if capacity runs out. Invalid settings still block playback."));
+                        DrawGroup(group);
+                    }
+                    if (GUILayout.Button("Remove Group", EditorStyles.miniButton))
+                    {
+                        groups.DeleteArrayElementAtIndex(i);
+                        break;
+                    }
+                }
+            }
+        }
+
+        internal static SerializedProperty AddGroup(SerializedProperty groups)
+        {
+            int index = groups.arraySize++;
+            var group = groups.GetArrayElementAtIndex(index);
+            group.boxedValue = new FragmentGroupSettings { Name = "" };
+            group.isExpanded = true;
+            return group;
+        }
+
+        private void DrawGroup(SerializedProperty group)
+        {
+            SerializedProperty Setting(string name) => group == null
+                ? Field("_" + char.ToLowerInvariant(name[0]) + name.Substring(1))
+                : group.FindPropertyRelative(name);
+
+            var root = Setting(nameof(FragmentGroupSettings.PiecesRoot));
+            var data = Setting(nameof(FragmentGroupSettings.Data));
+            DrawProperty(root);
+            DrawProperty(data);
+            DrawBakeActions(root.objectReferenceValue as GameObject, data);
+
+            EditorGUILayout.Space();
+            var motion = Setting(nameof(FragmentGroupSettings.Motion));
+            DrawMotion(motion, data.objectReferenceValue as FragmentData);
+            if ((FragmentMotion)motion.intValue == FragmentMotion.PhysicsParticles)
+            {
+                var world = Setting(nameof(FragmentGroupSettings.ParticleWorld));
+                DrawProperty(world);
+                if (!world.objectReferenceValue)
+                    EditorGUILayout.HelpBox("Assign a fragment particle world in the same scene to play.", MessageType.Warning);
+                else
+                    EditorGUILayout.HelpBox("Particle pieces do not collide with Unity rigidbodies.", MessageType.Info);
+            }
+
+            if (group == null || DrawOverride(Setting(nameof(FragmentGroupSettings.OverrideLaunch))))
+            {
+                DrawProperty(Setting(nameof(FragmentGroupSettings.Seed)));
+                DrawProperty(Setting(nameof(FragmentGroupSettings.Direction)));
+                DrawProperty(Setting(nameof(FragmentGroupSettings.Speed)));
+                DrawProperty(Setting(nameof(FragmentGroupSettings.Spin)));
+            }
+            EditorGUILayout.Space();
+            if (group == null)
+                EditorGUILayout.LabelField("Lifetime", EditorStyles.boldLabel);
+            if (group == null || DrawOverride(Setting(nameof(FragmentGroupSettings.OverrideLifetime))))
+            {
+                var hold = Setting(nameof(FragmentGroupSettings.Hold));
+                DrawProperty(hold);
+                if (!hold.boolValue)
+                {
+                    var fade = Setting(nameof(FragmentGroupSettings.Fade));
+                    DrawProperty(Setting(nameof(FragmentGroupSettings.Duration)));
+                    DrawProperty(fade);
+                    if (fade.floatValue > 0)
+                        DrawProperty(Setting(nameof(FragmentGroupSettings.FadeCurve)));
+                }
+            }
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Pool", EditorStyles.boldLabel);
+            DrawProperty(Setting(nameof(FragmentGroupSettings.Prewarm)));
+            DrawProperty(Setting(nameof(FragmentGroupSettings.Retained)));
+            DrawProperty(Setting(nameof(FragmentGroupSettings.Capacity)));
+        }
+
+        private static bool DrawOverride(SerializedProperty property)
+        {
+            EditorGUILayout.PropertyField(property, new GUIContent(property.displayName, "Inherit from the primary group when off."));
+            return property.boolValue;
+        }
+
+        private void DrawBakeActions(GameObject root, SerializedProperty field)
+        {
+            var data = field.objectReferenceValue as FragmentData;
+            var source = targetObject.Source;
+            if (data)
+                EditorGUILayout.LabelField($"{data.PieceCount} pieces    /    revision {data.Version}", EditorStyles.miniLabel);
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(!source || !root))
+                    if (GUILayout.Button(data ? "Rebuild…" : "Bake…"))
+                        Bake(field, source, root, data);
+                using (new EditorGUI.DisabledScope(!data || !source || !root))
+                    if (GUILayout.Button("Check"))
+                        ResetPreview();
+                using (new EditorGUI.DisabledScope(!data || FragmentBaker.GeneratedAssets(data).Length == 0))
+                    if (GUILayout.Button("Clear…"))
+                        Clear(data);
+            }
         }
 
         private void DrawSource()
@@ -210,13 +300,11 @@ namespace Yu5h1Lib.EditorExtension
             serializedObject.Update();
             Field(FragmentBindingUtility.SourceField).objectReferenceValue = choice;
             serializedObject.ApplyModifiedProperties();
-            Restore();
-            Invalidate();
+            ResetPreview();
         }
 
-        private void DrawMotion(FragmentData data)
+        private void DrawMotion(SerializedProperty field, FragmentData data)
         {
-            var field = Field("_motion");
             using (new EditorGUI.DisabledScope(!data || !data.Template))
             {
                 if (!data || !data.Template)
@@ -243,27 +331,26 @@ namespace Yu5h1Lib.EditorExtension
             }
         }
 
-        private void Bake(Component source, GameObject root, FragmentData current)
+        private void Bake(SerializedProperty field, Component source, GameObject root, FragmentData current)
         {
             string path = current ? AssetDatabase.GetAssetPath(current) : null;
             if (path.IsEmpty())
             {
                 path = EditorUtility.SaveFilePanelInProject("Bake fragment data",
-                    AssetDatabaseEx.RemoveInvalidFileNameChars(source.name) + " Fragments", "asset", "Save the pre-cut group.");
+                    AssetDatabaseEx.RemoveInvalidFileNameChars(source.name + " " + root.name) + " Fragments", "asset", "Save the pre-cut group.");
                 if (path.IsEmpty())
                     return;
             }
             var previous = AssetDatabase.LoadAssetAtPath<FragmentData>(path);
             if (previous && !EditorUtility.DisplayDialog("Rebuild shared fragment data",
                 $"{path}\n{previous.PieceCount} pieces → {root.transform.childCount} pieces\n" +
-                "Every effect using this data will use the new template.", "Rebuild", "Cancel"))
+                "Every group using this data will use the new template.\n" +
+                string.Join("\n", OpenReferences(previous)), "Rebuild", "Cancel"))
                 return;
             try
             {
                 Restore();
-                var baked = FragmentBaker.Bake(source, root, path);
-                Field("_data").objectReferenceValue = baked;
-                serializedObject.ApplyModifiedProperties();
+                BakeInto(field, source, root, path);
                 _issue = null;
                 Invalidate();
             }
@@ -273,6 +360,24 @@ namespace Yu5h1Lib.EditorExtension
                 return;
             }
             GUIUtility.ExitGUI();
+        }
+
+        internal static void BakeInto(SerializedProperty field, Component source, GameObject root, string path)
+        {
+            var serialized = field.serializedObject;
+            string propertyPath = field.propertyPath;
+            var baked = FragmentBaker.Bake(source, root, path);
+            serialized.FindProperty(propertyPath).objectReferenceValue = baked;
+            serialized.ApplyModifiedProperties();
+        }
+
+        internal static IEnumerable<string> OpenReferences(FragmentData data)
+        {
+            foreach (var effect in ObjectUtility.FindObjects<FragmentEffect>())
+            foreach (var group in FragmentRecipeCheck.Groups(effect, includeDisabled: true))
+                if (group.Data == data)
+                    yield return $"{effect.gameObject.scene.name} / {effect.transform.GetHierarchyPath()} " +
+                        $"[{effect.transform.GetSiblingIndex()}] / {group.Label}";
         }
 
         private void Clear(FragmentData data)
@@ -293,9 +398,7 @@ namespace Yu5h1Lib.EditorExtension
                 }
             }
             finally { EditorUtility.ClearProgressBar(); }
-            foreach (var effect in ObjectUtility.FindObjects<FragmentEffect>())
-                if (effect.Data == data)
-                    users.Add($"{effect.gameObject.scene.name} / {effect.transform.GetHierarchyPath()} [{effect.transform.GetSiblingIndex()}]");
+            users.UnionWith(OpenReferences(data));
             string warning = "Empty the data asset and remove its generated content. This cannot be undone.\n" +
                 string.Join("\n", paths) + "\n\nDirect references in Assets and open scenes\n" +
                 (users.Count == 0 ? "None found." : string.Join("\n", users));

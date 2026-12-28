@@ -134,9 +134,13 @@ namespace Yu5h1Lib.Tests
         private static void CheckChipLayouts(FragmentEffect effect, Material timber)
         {
             var crate = effect.GetComponent<FragmentCrateDemo>();
-            Assert.That(crate.DebrisEffect.enabled, Is.False);
-            Assert.That(crate.DebrisEffect.Source, Is.SameAs(effect.Source));
-            Assert.That(crate.DebrisEffect.ParticleWorld, Is.SameAs(effect.ParticleWorld));
+            var attached = effect.gameObject.scene.GetRootGameObjects()
+                .SelectMany(root => root.GetComponentsInChildren<FragmentEffect>(true));
+            Assert.That(attached.Single(), Is.SameAs(effect));
+            Assert.That(effect.AdditionalGroups, Has.Length.EqualTo(1));
+            var chips = effect.AdditionalGroups[0];
+            Assert.That(chips.Enabled || chips.Optional || chips.OverrideLaunch || chips.OverrideLifetime, Is.False);
+            Assert.That(chips.ParticleWorld, Is.SameAs(effect.ParticleWorld));
             Assert.That(effect.ParticleWorld.Capacity, Is.EqualTo(700));
             Assert.That(FragmentCrateDemo.DebrisCounts, Is.EqualTo(new[] { 0, 32, 128, 512 }));
             using var serialized = new SerializedObject(crate);
@@ -150,6 +154,11 @@ namespace Yu5h1Lib.Tests
                 var item = sets.GetArrayElementAtIndex(i);
                 var data = (FragmentData)item.FindPropertyRelative("data").objectReferenceValue;
                 var pieces = (GameObject)item.FindPropertyRelative("pieces").objectReferenceValue;
+                if (i == 0)
+                {
+                    Assert.That(chips.Data, Is.SameAs(data));
+                    Assert.That(chips.PiecesRoot, Is.SameAs(pieces));
+                }
                 Assert.That(data.PieceCount, Is.EqualTo(FragmentCrateDemo.DebrisCounts[i + 1]));
                 Assert.That(FragmentBaker.IsStale(data, effect.Source, pieces, out var reason), Is.False, reason);
                 Assert.That(data.Supports(FragmentMotion.Physics3D), Is.True);
@@ -230,16 +239,25 @@ namespace Yu5h1Lib.Tests
             yield return null;
             var effect = GetEffect(scene);
             var crate = effect.GetComponent<FragmentCrateDemo>();
-            var chips = crate.DebrisEffect;
+            var chips = effect.AdditionalGroups.Single();
             var world = effect.ParticleWorld;
             crate.ShowControls = false;
+            int plays = 0, recycled = 0, completed = 0, damages = 0, breaks = 0;
+            int lastPlayed = 0, lastRecycled = 0;
+            effect.OnPlay.AddListener(id => { plays++; lastPlayed = id; });
+            effect.OnRecycled.AddListener((id, _) => { recycled++; lastRecycled = id; });
+            effect.OnComplete.AddListener(_ => completed++);
+            crate.Damaged += _ => damages++;
+            crate.Broken += () => breaks++;
             Assert.That(world.Ready, Is.False);
             Assert.That(crate.Select(FragmentCrateMode.Rigidbody, 31), Is.False);
             Assert.That(crate.Select(FragmentCrateMode.Rigidbody, 32), Is.True, crate.LastError);
-            effect.SetPool(0, 1, 1, 14);
-            Assert.That(crate.Strike(), Is.False, "The second reservation must exceed the shared stage budget.");
+            effect.SetPool(0, 1, 1, 45);
+            Assert.That(crate.Strike(), Is.False, "A 45-body budget cannot admit the required 14 + 32 pieces.");
             Assert.That(crate.LastError, Is.Not.Empty);
-            Assert.That(crate.DamageCount + crate.BreakCount + crate.ActivePieces + chips.ActiveCount, Is.Zero);
+            Assert.That(plays + recycled + completed + damages + breaks, Is.Zero);
+            Assert.That(crate.DamageCount + crate.BreakCount + crate.ActivePieces, Is.Zero);
+            Assert.That(effect.GetActiveCount(0) + effect.GetActiveCount(1), Is.Zero);
             Assert.That(crate.Health, Is.EqualTo(FragmentCrateDemo.Integrity));
             Assert.That(crate.GetComponent<Renderer>().enabled && crate.GetComponent<Collider>().enabled, Is.True);
 
@@ -248,6 +266,7 @@ namespace Yu5h1Lib.Tests
             foreach (FragmentCrateMode mode in Enum.GetValues(typeof(FragmentCrateMode)))
             foreach (int count in FragmentCrateDemo.DebrisCounts)
             {
+                plays = recycled = completed = damages = breaks = 0;
                 bool particleBoards = mode == FragmentCrateMode.PhysicsParticles;
                 bool particleChips = mode != FragmentCrateMode.Rigidbody && count != 0;
                 int simulated = (particleBoards ? 14 : 0) + (particleChips ? count : 0);
@@ -255,37 +274,55 @@ namespace Yu5h1Lib.Tests
                 Assert.That(crate.Select(mode, count), Is.True, crate.LastError);
                 Assert.That(effect.Motion == FragmentMotion.PhysicsParticles, Is.EqualTo(particleBoards));
                 Assert.That(chips.Motion == FragmentMotion.PhysicsParticles, Is.EqualTo(particleChips));
-                Assert.That(chips.enabled, Is.EqualTo(count != 0));
+                Assert.That(chips.Enabled, Is.EqualTo(count != 0));
+                Assert.That(chips.Optional, Is.False);
                 if (simulated > 0 && !gpu)
                 {
                     Assert.That(crate.PrepareComparison(), Is.False);
                     Assert.That(crate.Strike(), Is.False);
                     Assert.That(crate.LastError, Is.Not.Empty);
                     Assert.That(crate.ActivePieces + crate.DamageCount + crate.BreakCount, Is.Zero);
+                    Assert.That(plays + recycled + completed + damages + breaks, Is.Zero);
                     Debug.Log($"{label} PASS unsupported GPU rejected, step={world.StepCount} readback={world.ReadbackStep}");
                     continue;
                 }
                 Assert.That(crate.PrepareComparison(), Is.True, crate.LastError);
+                Assert.That(effect.GetAvailableCount(0), Is.EqualTo(1));
+                if (count != 0)
+                    Assert.That(effect.GetAvailableCount(1), Is.EqualTo(1));
                 if (mode == FragmentCrateMode.Rigidbody)
                     Assert.That(world.Ready, Is.False);
                 Assert.That(crate.Strike(), Is.True, crate.LastError);
                 Assert.That(crate.Strike(), Is.False);
                 Assert.That(crate.DamageCount, Is.EqualTo(1));
                 Assert.That(crate.BreakCount, Is.EqualTo(1));
+                Assert.That((plays, damages, breaks, recycled, completed), Is.EqualTo((1, 1, 1, 0, 0)));
                 Assert.That(crate.ActivePieces, Is.EqualTo(14 + count));
                 Assert.That(world.ActiveCount, Is.EqualTo(simulated));
                 var first = crate.Playback;
-                var second = crate.DebrisPlayback;
+                var main = first.GetGroup(0);
+                var second = first.GetGroup(1);
                 var boards = first.Root;
                 var debris = second.Root;
+                Assert.That(lastPlayed, Is.EqualTo(first.Id));
+                Assert.That(first.ActiveGroupCount, Is.EqualTo(count == 0 ? 1 : 2));
+                Assert.That(first.PieceCount, Is.EqualTo(14 + count));
+                Assert.That(main.Root, Is.SameAs(boards));
+                Assert.That(main.PieceCount, Is.EqualTo(14));
+                Assert.That(second.PieceCount, Is.EqualTo(count));
+                Assert.That(second.IsActive, Is.EqualTo(count != 0));
+                Assert.That(effect.GetActiveCount(0), Is.EqualTo(1));
+                Assert.That(effect.GetActiveCount(1), Is.EqualTo(count == 0 ? 0 : 1));
                 if (count != 0)
                 {
                     Assert.That(debris.transform.parent, Is.SameAs(boards.transform.parent));
-                    Assert.That(chips.Seed, Is.EqualTo(effect.Seed));
-                    Assert.That(chips.Direction, Is.EqualTo(effect.Direction));
-                    Assert.That(chips.Speed, Is.EqualTo(effect.Speed));
-                    Assert.That(chips.Spin, Is.EqualTo(effect.Spin));
-                    Assert.That(chips.Duration, Is.EqualTo(effect.Duration));
+                    var settings = new FragmentPlaybackSettings(effect, chips);
+                    Assert.That(settings.Seed, Is.EqualTo(effect.Seed));
+                    Assert.That(settings.Direction, Is.EqualTo(effect.Direction));
+                    Assert.That(settings.Speed, Is.EqualTo(effect.Speed));
+                    Assert.That(settings.Spin, Is.EqualTo(effect.Spin));
+                    Assert.That(settings.Duration, Is.EqualTo(effect.Duration));
+                    Assert.That(settings.Hold, Is.True);
                 }
                 Assert.That(crate.Push(), Is.EqualTo(14 + count));
                 scene.GetPhysicsScene().Simulate(0.02f);
@@ -319,10 +356,16 @@ namespace Yu5h1Lib.Tests
                 }
                 Assert.That(crate.Replay(mode, count), Is.True, crate.LastError);
                 Assert.That(crate.Playback.Root, Is.SameAs(boards));
-                Assert.That(crate.DebrisPlayback.Root, Is.SameAs(debris));
-                Assert.That(first.Cancel() || second.Cancel(), Is.False);
+                Assert.That(crate.Playback.GetGroup(1).Root, Is.SameAs(debris));
+                Assert.That(first.Cancel() || main.IsActive || second.IsActive, Is.False);
+                Assert.That(lastRecycled, Is.EqualTo(first.Id));
+                Assert.That(lastPlayed, Is.EqualTo(crate.Playback.Id));
+                Assert.That((plays, damages, breaks, recycled, completed), Is.EqualTo((2, 2, 2, 1, 0)));
                 Assert.That(crate.ActivePieces, Is.EqualTo(14 + count));
                 crate.ResetCrate();
+                Assert.That(lastRecycled, Is.EqualTo(lastPlayed));
+                Assert.That((plays, damages, breaks, recycled, completed), Is.EqualTo((2, 2, 2, 2, 0)));
+                Assert.That(effect.GetActiveCount(0) + effect.GetActiveCount(1), Is.Zero);
                 Assert.That(world.ActiveCount + crate.ActivePieces + crate.Push(), Is.Zero);
                 Assert.That(crate.GetComponent<Renderer>().enabled && crate.GetComponent<Collider>().enabled, Is.True);
                 Debug.Log($"{Progress()} PASS");
@@ -428,6 +471,53 @@ namespace Yu5h1Lib.Tests
             Assert.That(plays, Is.EqualTo(3));
             crate.ResetCrate();
             Assert.That(effect.ActiveCount, Is.Zero);
+            CheckLegacyLoad(effect);
+        }
+
+        /// <summary>An inactive parent lets the test restore each serialized layout before the sample's first Awake.</summary>
+        private static void CheckLegacyLoad(FragmentEffect source)
+        {
+            var host = new GameObject("Legacy crate layouts");
+            host.SetActive(false);
+            SceneManager.MoveGameObjectToScene(host, source.gameObject.scene);
+            try
+            {
+                var previous = UnityEngine.Object.Instantiate(source, host.transform, false);
+                previous.AdditionalGroups = Array.Empty<FragmentGroupSettings>();
+                var oldChild = GameObjectUtility.Create<FragmentEffect>(previous.transform);
+                oldChild.enabled = false;
+                var original = UnityEngine.Object.Instantiate(source, host.transform, false);
+                original.AdditionalGroups = Array.Empty<FragmentGroupSettings>();
+                original.GetComponent<FragmentCrateDemo>().ConfigureDebris(Array.Empty<FragmentCrateDemo.DebrisSet>());
+                var custom = UnityEngine.Object.Instantiate(source, host.transform, false);
+                var authored = new FragmentGroupSettings { Name = "Cedar chips", Data = source.Data, Enabled = false };
+                custom.AdditionalGroups = new[] { authored };
+                host.SetActive(true);
+
+                var demo = previous.GetComponent<FragmentCrateDemo>();
+                Assert.That(previous.AdditionalGroups.Single().Enabled, Is.False);
+                Assert.That(demo.Replay(FragmentCrateMode.Rigidbody, 32), Is.True, demo.LastError);
+                Assert.That(demo.Playback.PieceCount, Is.EqualTo(46));
+                Assert.That(demo.Playback.GetGroup(1).PieceCount, Is.EqualTo(32));
+                Assert.That(oldChild.enabled || oldChild.Current.IsActive, Is.False);
+                demo.ResetCrate();
+
+                var boardsOnly = original.GetComponent<FragmentCrateDemo>();
+                Assert.That(original.AdditionalGroups, Is.Empty);
+                Assert.That(boardsOnly.Replay(FragmentMotion.Physics3D), Is.True, boardsOnly.LastError);
+                Assert.That(boardsOnly.Playback.PieceCount, Is.EqualTo(14));
+                boardsOnly.ResetCrate();
+                Assert.That(boardsOnly.Select(FragmentCrateMode.Rigidbody, 32), Is.False);
+                Assert.That(custom.GetComponent<FragmentCrateDemo>().Select(FragmentCrateMode.Hybrid, 32), Is.False);
+                Assert.That(custom.AdditionalGroups.Single(), Is.SameAs(authored));
+                Assert.That(authored.Data, Is.SameAs(source.Data));
+                Assert.That(authored.Enabled, Is.False);
+            }
+            finally
+            {
+                host.SetActive(false);
+                UnityEngine.Object.Destroy(host);
+            }
         }
     }
 }

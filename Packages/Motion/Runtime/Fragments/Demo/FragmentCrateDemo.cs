@@ -14,6 +14,7 @@ namespace Yu5h1Lib
     {
         public const float Integrity = 40f;
         public const float Threshold = 8f;
+        private const string ChipGroupName = "Cedar chips";
         public static IReadOnlyList<int> DebrisCounts { get; } = Array.AsReadOnly(new[] { 0, 32, 128, 512 });
         private static readonly string[] ModeLabels = { "Rigidbody", "Physics Particles", "Hybrid" };
         private static readonly string[] CountLabels = { "0", "32", "128", "512" };
@@ -28,16 +29,29 @@ namespace Yu5h1Lib
         }
 
         [SerializeField] private Material _arcMaterial;
-        [SerializeField] private FragmentEffect _debrisEffect;
         [SerializeField] private DebrisSet[] _sets = Array.Empty<DebrisSet>();
         public Material ArcMaterial { get => _arcMaterial; set => _arcMaterial = value; }
         public FragmentEffect Effect { get; private set; }
-        public FragmentEffect DebrisEffect => _debrisEffect;
         public FragmentPlayback Playback { get; private set; }
-        public FragmentPlayback DebrisPlayback { get; private set; }
+
+        /// <summary>Exposes live chip pool counts to benchmark copies imported before the single-effect sample.</summary>
+        public readonly struct DebrisPoolView
+        {
+            private readonly FragmentEffect effect;
+            internal DebrisPoolView(FragmentEffect effect) => this.effect = effect;
+            public int ActiveCount => effect ? effect.GetActiveCount(1) : 0;
+            public int AvailableCount => effect ? effect.GetAvailableCount(1) : 0;
+        }
+
+        [Obsolete("Use Effect.GetActiveCount(1) or Effect.GetAvailableCount(1) for the chip pool.")]
+        public DebrisPoolView DebrisEffect => new DebrisPoolView(Effect);
+
+        [Obsolete("Use Playback.GetGroup(1) to inspect chips. Push or cancel the whole Playback.")]
+        public FragmentGroupPlayback DebrisPlayback => Playback.GetGroup(1);
+
         public FragmentCrateMode Mode { get; private set; }
         public int DebrisCount { get; private set; }
-        public int ActivePieces => Playback.PieceCount + DebrisPlayback.PieceCount;
+        public int ActivePieces => Playback.PieceCount;
         public string LastError { get; private set; }
         public bool ShowControls { get; set; } = true;
         public int DamageCount { get; private set; }
@@ -56,23 +70,63 @@ namespace Yu5h1Lib
         private Action _commit;
 
 #if UNITY_EDITOR
+        [Obsolete("Use ConfigureDebris(sets). The separate chip effect is ignored.")]
+        public void ConfigureDebris(FragmentEffect debris, DebrisSet[] sets) => ConfigureDebris(sets);
+
         /// <summary>Stores pre-cut, reusable chip loads in the generated scene.</summary>
-        public void ConfigureDebris(FragmentEffect debris, DebrisSet[] sets)
+        public void ConfigureDebris(DebrisSet[] sets)
         {
-            _debrisEffect = debris;
             _sets = sets;
+            InstallChipGroup(GetComponent<FragmentEffect>());
         }
 #endif
+
+        /// <summary>Older samples already contain the three baked loads. Keep any authored groups intact.</summary>
+        private void InstallChipGroup(FragmentEffect effect)
+        {
+            if (!effect || effect.AdditionalGroups is { Length: > 0 } || _sets == null || _sets.Length == 0)
+                return;
+            var chips = new FragmentGroupSettings
+            {
+                Name = ChipGroupName,
+                Enabled = false,
+                Optional = false,
+                Data = _sets[0].data,
+#if UNITY_EDITOR
+                PiecesRoot = _sets[0].pieces,
+#endif
+                Motion = FragmentMotion.Physics3D,
+                ParticleWorld = effect.ParticleWorld,
+                Prewarm = 0,
+                Retained = 1,
+                Capacity = 1
+            };
+            effect.AdditionalGroups = new[] { chips };
+        }
+
+        private FragmentGroupSettings ChipGroup
+        {
+            get
+            {
+                var groups = Effect.AdditionalGroups;
+                if (groups == null || groups.Length == 0 || groups[0]?.Name != ChipGroupName || _sets == null)
+                    return null;
+                foreach (var set in _sets)
+                    if (set.data && set.data == groups[0].Data) return groups[0];
+                return null;
+            }
+        }
 
         private void Awake()
         {
             Effect = GetComponent<FragmentEffect>();
+            InstallChipGroup(Effect);
             _shell = GetComponent<Collider>();
             _intact = GetComponent<MeshRenderer>();
             _commit = CommitImpact;
         }
 
-        /// <summary>Resets both groups and selects a load without playing it or changing either source mesh.</summary>
+        /// <summary>Resets the performance and selects a load without playing it or changing the source mesh.</summary>
         public bool Select(FragmentCrateMode mode, int debrisCount)
         {
             if (_applying)
@@ -84,12 +138,15 @@ namespace Yu5h1Lib
                 return Fail("Select Rigidbody, Physics Particles or Hybrid.");
 
             DebrisSet selected = default;
+            var chips = ChipGroup;
             if (debrisCount != 0)
             {
-                for (int i = 1; _sets != null && i < DebrisCounts.Count && i <= _sets.Length; i++)
+                if (chips == null)
+                    return Fail("Missing the sample's chip group. Rebuild the crate sample to compare chip counts.");
+                for (int i = 1; i < DebrisCounts.Count && i <= _sets.Length; i++)
                     if (DebrisCounts[i] == debrisCount)
                         selected = _sets[i - 1];
-                if (!_debrisEffect || !selected.data || selected.data.PieceCount != debrisCount)
+                if (!selected.data || selected.data.PieceCount != debrisCount)
                     return Fail($"No matching baked set for {debrisCount} chips. Rebuild the crate sample.");
             }
 
@@ -99,35 +156,21 @@ namespace Yu5h1Lib
             Effect.Motion = mode == FragmentCrateMode.PhysicsParticles
                 ? FragmentMotion.PhysicsParticles : FragmentMotion.Physics3D;
             Effect.Hold = true;
-            if (_debrisEffect)
+            if (chips != null)
             {
-                if (debrisCount == 0)
-                    _debrisEffect.enabled = false;
-                var motion = mode == FragmentCrateMode.Rigidbody || debrisCount == 0
+                chips.Enabled = debrisCount != 0;
+                chips.Motion = mode == FragmentCrateMode.Rigidbody || debrisCount == 0
                     ? FragmentMotion.Physics3D : FragmentMotion.PhysicsParticles;
-                _debrisEffect.Configure(Effect.Source, selected.data, motion);
-#if UNITY_EDITOR
-                _debrisEffect.PiecesRoot = selected.pieces;
-#endif
-                if (debrisCount != 0)
+                if (chips.Enabled)
                 {
-                    CopyLaunchSettings();
-                    _debrisEffect.enabled = true;
+                    chips.Optional = false;
+                    chips.Data = selected.data;
+#if UNITY_EDITOR
+                    chips.PiecesRoot = selected.pieces;
+#endif
                 }
             }
             return true;
-        }
-
-        private void CopyLaunchSettings()
-        {
-            _debrisEffect.Seed = Effect.Seed;
-            _debrisEffect.Direction = Effect.Direction;
-            _debrisEffect.Speed = Effect.Speed;
-            _debrisEffect.Spin = Effect.Spin;
-            _debrisEffect.Duration = Effect.Duration;
-            _debrisEffect.Fade = Effect.Fade;
-            _debrisEffect.FadeCurve = Effect.FadeCurve;
-            _debrisEffect.Hold = Effect.Hold;
         }
 
         /// <summary>Prewarms one complete group for each active load before a timed strike.</summary>
@@ -135,17 +178,14 @@ namespace Yu5h1Lib
         {
             if (_applying || IsBroken)
                 return Fail("Reset the crate before prewarming.");
-            if (!Effect || !Effect.Data || (DebrisCount > 0 && !_debrisEffect))
+            if (!Effect || !Effect.Data || (DebrisCount > 0 && ChipGroup == null))
                 return Fail("Rebuild the crate sample to restore its fragment effects.");
             LastError = null;
             int budget = Effect.Data.PieceCount + DebrisCounts[DebrisCounts.Count - 1];
             Effect.SetPool(1, 1, 1, budget);
-            if (!Effect.Prepare())
-                return Fail(Effect.LastError);
-            if (DebrisCount == 0)
-                return true;
-            _debrisEffect.SetPool(1, 1, 1, budget);
-            return _debrisEffect.Prepare() || Fail(_debrisEffect.LastError);
+            if (DebrisCount > 0)
+                ChipGroup.Prewarm = 1;
+            return Effect.Prepare() || Fail(Effect.LastError);
         }
 
         private bool Fail(string error)
@@ -194,29 +234,15 @@ namespace Yu5h1Lib
                 {
                     velocity = normal.normalized * (0.52f * strength)
                 };
-                if (DebrisCount > 0)
-                {
-                    if (!_debrisEffect)
-                        return Fail("Missing chip effect. Rebuild the crate sample.");
-                    CopyLaunchSettings();
-                    if (!_debrisEffect.TryPlay(hit, out var chips))
-                        return Fail(_debrisEffect.LastError);
-                    if (!chips.IsActive)
-                        return Fail("The chip group was cancelled before the crate could break.");
-                    DebrisPlayback = chips;
-                }
-
                 _pendingDamage = damage;
                 float health = Health;
                 int damageCount = DamageCount;
                 if (!Effect.TryPlay(hit, out var playback, _commit) || !playback.IsActive)
                 {
-                    DebrisPlayback.Cancel();
-                    DebrisPlayback = default;
                     Health = health;
                     DamageCount = damageCount;
                     _shell.enabled = _intact.enabled = true;
-                    return Fail(Effect.LastError ?? "The board group was cancelled before the crate could break.");
+                    return Fail(Effect.LastError ?? "The fragment playback was cancelled before the crate could break.");
                 }
 
                 Playback = playback;
@@ -229,7 +255,7 @@ namespace Yu5h1Lib
                 else if (Effect.Motion == FragmentMotion.Procedural && _arcMaterial && !Effect.Hold)
                     _fadeAt = Time.time + Mathf.Max(0f, Effect.Duration - Effect.Fade);
                 BreakCount++;
-                if (ShowControls) _status = $"{playback.PieceCount} boards + {DebrisPlayback.PieceCount} chips";
+                if (ShowControls) _status = $"{playback.GetGroup(0).PieceCount} boards + {playback.GetGroup(1).PieceCount} chips";
                 Damaged?.Invoke(damage);
                 Broken?.Invoke();
                 return true;
@@ -273,8 +299,6 @@ namespace Yu5h1Lib
                 return 0;
             var velocity = new Vector3(-1.5f, 3.5f, -1.9f);
             int count = Playback.Push(velocity);
-            if (DebrisPlayback.IsActive)
-                count += DebrisPlayback.Push(velocity);
             if (ShowControls) _status = $"Second impulse   {count} pieces";
             return count;
         }
@@ -285,9 +309,7 @@ namespace Yu5h1Lib
             if (_applying)
                 return;
             Playback.Cancel();
-            DebrisPlayback.Cancel();
             Playback = default;
-            DebrisPlayback = default;
             _fadeAt = float.PositiveInfinity;
             _shell.enabled = _intact.enabled = true;
             Health = Integrity;

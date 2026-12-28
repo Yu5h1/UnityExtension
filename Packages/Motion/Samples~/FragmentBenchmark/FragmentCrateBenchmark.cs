@@ -143,7 +143,9 @@ namespace Yu5h1Lib
             Check(demo.Strike(), demo.LastError);
             double first = Elapsed(start);
             var boards = demo.Playback.Root;
-            var debris = demo.DebrisPlayback.Root;
+            var debris = demo.Playback.GetGroup(1).Root;
+            Check(demo.Playback.PieceCount == total && demo.Playback.GetGroup(0).PieceCount == 14 &&
+                demo.Playback.GetGroup(1).PieceCount == chips, "Unexpected playback composition.");
             yield return null;
             double firstFrame = Elapsed(start);
             float minBoard = float.PositiveInfinity, minChip = chips > 0 ? float.PositiveInfinity : 0;
@@ -183,7 +185,7 @@ namespace Yu5h1Lib
                     {
                         if (burst) demo.ResetCrate();
                         Check(demo.Strike(), demo.LastError);
-                        Check(demo.Playback.Root == boards && demo.DebrisPlayback.Root == debris &&
+                        Check(demo.Playback.Root == boards && demo.Playback.GetGroup(1).Root == debris &&
                             demo.ActivePieces == total && world.ActiveCount == gpu, "Pool reuse failed.");
                     }
                     double launch = hit ? Elapsed(start) : 0;
@@ -208,7 +210,7 @@ namespace Yu5h1Lib
                 }
                 Check(demo.ActivePieces == total && world.ReservedCount == gpu, "Pool drift.");
                 demo.ResetCrate();
-                Check(demo.ActivePieces + demo.Effect.ActiveCount + demo.DebrisEffect.ActiveCount +
+                Check(demo.ActivePieces + demo.Effect.GetActiveCount(0) + demo.Effect.GetActiveCount(1) +
                     world.ActiveCount == 0, "A group remained active.");
             }
             Check(rendered - cameras >= samples.Length, "Missing rendered frames.");

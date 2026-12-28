@@ -160,16 +160,10 @@ namespace Yu5h1Lib.EditorExtension
             effect.Fade = 0.45f;
             var demo = source.gameObject.AddComponent<FragmentCrateDemo>();
             demo.ArcMaterial = fade;
-            var debris = GameObjectUtility.Create<FragmentEffect>(source.transform);
-            debris.name = "Cedar chips";
-            debris.enabled = false;
-            debris.Configure(source, null, FragmentMotion.Physics3D);
-            debris.ParticleWorld = world;
             var sets = CreateDebris(folder, source, timber);
             int budget = data.PieceCount + sets[sets.Length - 1].data.PieceCount;
             effect.SetPool(0, 1, 1, budget);
-            debris.SetPool(0, 1, 1, budget);
-            demo.ConfigureDebris(debris, sets);
+            demo.ConfigureDebris(sets);
         }
 
         /// <summary>Every larger load extends the same permutation of an eight-by-eight-by-eight grid inside the shell.</summary>

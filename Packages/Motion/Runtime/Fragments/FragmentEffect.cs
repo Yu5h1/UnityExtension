@@ -1,11 +1,11 @@
-// One source and one baked template per effect. In-flight groups belong to the scene.
+// One source, an original primary recipe and optional additional recipes. The stage owns active groups.
 using System;
 using UnityEngine;
 using UnityEngine.Events;
 
 namespace Yu5h1Lib
 {
-    /// <summary>Prepares a source binding and reserves an intact group before committing a hit.</summary>
+    /// <summary>Prepares a source binding and reserves every required group before committing a hit.</summary>
     [DisallowMultipleComponent]
     public sealed class FragmentEffect : MonoBehaviour
     {
@@ -31,6 +31,7 @@ namespace Yu5h1Lib
         [SerializeField, Min(0)] private int _retained = 3;
         [SerializeField, Min(1)] private int _capacity = 3;
         [SerializeField, Min(0)] private int _bodyBudget = 128;
+        [SerializeField] private FragmentGroupSettings[] _additionalGroups = Array.Empty<FragmentGroupSettings>();
         [SerializeField] private UnityEvent _onPrepared = new();
         [SerializeField] private UnityEvent<int> _onPlay = new();
         [SerializeField] private UnityEvent<int> _onComplete = new();
@@ -38,7 +39,8 @@ namespace Yu5h1Lib
 
         private IFragmentOps binding;
         private UnityEngine.Object boundSource;
-        private FragmentPool pool;
+        private readonly FragmentPerformance performance = new();
+        private FragmentSlot[] slots = Array.Empty<FragmentSlot>();
         private bool busy;
         private bool started;
 
@@ -50,6 +52,12 @@ namespace Yu5h1Lib
             get => _particleWorld;
             set { if (_particleWorld != value) Release(); _particleWorld = value; }
         }
+        /// <summary>Extra slots follow the serialized primary group. Changes apply on the next prepare or play.</summary>
+        public FragmentGroupSettings[] AdditionalGroups
+        {
+            get => _additionalGroups ?? Array.Empty<FragmentGroupSettings>();
+            set { Release(); _additionalGroups = value ?? Array.Empty<FragmentGroupSettings>(); }
+        }
         public float Speed { get => _speed; set => _speed = value; }
         public float Spin { get => _spin; set => _spin = value; }
         public Vector3 Direction { get => _direction; set => _direction = value; }
@@ -60,8 +68,12 @@ namespace Yu5h1Lib
         public bool Hold { get => _hold; set => _hold = value; }
         public string LastError { get; private set; }
         public FragmentPlayback Current { get; private set; }
-        public int ActiveCount => pool?.Groups.CountActive ?? 0;
-        public int AvailableCount => pool?.Groups.CountAvailable ?? 0;
+        public int LastSkippedGroupCount { get; private set; }
+        public int ActiveCount => GetActiveCount(0);
+        public int AvailableCount => GetAvailableCount(0);
+        private FragmentPool PoolAt(int index) => (uint)index < (uint)slots.Length ? slots[index].Pool : null;
+        public int GetActiveCount(int index) => PoolAt(index)?.Groups.CountActive ?? 0;
+        public int GetAvailableCount(int index) => PoolAt(index)?.Groups.CountAvailable ?? 0;
         public UnityEvent OnPrepared => _onPrepared;
         public UnityEvent<int> OnPlay => _onPlay;
         public UnityEvent<int> OnComplete => _onComplete;
@@ -99,7 +111,7 @@ namespace Yu5h1Lib
         {
             binding = null;
             boundSource = null;
-            pool = null;
+            Array.Clear(slots, 0, slots.Length);
         }
 
         public bool Prepare() => !busy && Run(false, default, null, out _);
@@ -118,7 +130,7 @@ namespace Yu5h1Lib
         public bool TryPlay(FragmentHit hit, out FragmentPlayback playback, Action commit = null)
         {
             playback = default;
-            if (busy || Current.IsActive) return Fail("A fragment play is already in progress.");
+            if (busy || performance.Busy) return Fail("A fragment play is already in progress.");
             if (!hit.IsFinite) return Fail("Invalid hit or negative strength.");
             return Run(true, hit, commit, out playback);
         }
@@ -129,23 +141,30 @@ namespace Yu5h1Lib
             playback = default;
             try
             {
-                if (!Bind()) return false;
+                if (!Bind())
+                {
+                    Release();
+                    return false;
+                }
                 if (!play) return true;
                 var snapshot = FragmentSourceSnapshot.Capture(binding);
                 if (!float.IsFinite(snapshot.Scale.sqrMagnitude) ||
                     snapshot.Scale.x == 0 || snapshot.Scale.y == 0 || snapshot.Scale.z == 0)
                     return Fail("A nonzero finite source scale is required.");
-                var group = pool.Reserve(_capacity, _bodyBudget);
-                if (group == null) return Fail("Insufficient fragment group or scene body capacity.");
+                LastSkippedGroupCount = 0;
                 try
                 {
-                    group.Stage(this, hit, snapshot);
-                    commit?.Invoke();
-                    Current = playback = group.Begin();
+                    if (!performance.Reserve(slots, _bodyBudget, out int skipped, out int failed))
+                    {
+                        performance.Abort();
+                        return Fail($"Group {failed} has insufficient pool, particle or scene body capacity.");
+                    }
+                    Current = playback = performance.Begin(this, slots, hit, snapshot, commit);
+                    LastSkippedGroupCount = skipped;
                 }
                 catch
                 {
-                    group.Abort();
+                    performance.Abort();
                     throw;
                 }
                 try { _onPlay.Invoke(playback.Id); }
@@ -154,6 +173,7 @@ namespace Yu5h1Lib
             }
             catch (Exception error)
             {
+                Release();
                 Debug.LogException(error);
                 return Fail(error.Message);
             }
@@ -165,44 +185,128 @@ namespace Yu5h1Lib
             LastError = null;
             if (!Application.isPlaying || !isActiveAndEnabled) return Fail("Enable the fragment effect in Play Mode.");
             if (!_data || !_source) return Fail("Assign a source and baked FragmentData.");
-            if (_capacity < 1 || _retained < 0 || _prewarm < 0 || _prewarm > _retained ||
-                _prewarm > _capacity || _bodyBudget < 0 ||
-                (_motion != FragmentMotion.Procedural && _bodyBudget < _data.PieceCount))
-                return Fail("Invalid fragment prewarm, retention, group capacity or body budget.");
-            if (_speed < 0 || _spin < 0 || _duration < 0 || _fade < 0 ||
-                !float.IsFinite(_speed + _spin + _duration + _fade + _direction.sqrMagnitude))
-                return Fail("Invalid fragment motion or lifetime.");
-            var adapter = _source == boundSource && _source is not IAdapterShell
-                ? binding : FragmentSourceResolver.Resolve(_source);
-            if (!_data.Validate(adapter, _motion, out string error)) return Fail(error);
-            bool particles = _motion == FragmentMotion.PhysicsParticles;
-            if ((_motion == FragmentMotion.Physics3D || particles) && !SupportsRigidPose(adapter.Raw.transform))
-                return Fail("Bake reflected, non-uniform or sheared geometry before using 3D physics.");
-            var scene = gameObject.scene;
-            if (!scene.isLoaded) return Fail("The fragment scene is unloading.");
-            if (particles)
-            {
-                if (adapter.Raw.transform.lossyScale != Vector3.one)
-                    return Fail("Bake the source at unit scale for Physics Particles.");
-                if (!_particleWorld || !_particleWorld.isActiveAndEnabled || _particleWorld.gameObject.scene != scene)
-                    return Fail("Assign an active fragment particle world in this scene.");
-                if (!_particleWorld.Prepare()) return Fail(_particleWorld.LastError);
-            }
-            var selected = FragmentStage.Get(scene, _data, _motion, particles ? _particleWorld : null);
-            if (selected == null) return Fail("The fragment stage is closing.");
-            if (pool == selected && adapter == binding) return true;
+            if (_bodyBudget < 0 || (_motion != FragmentMotion.Procedural && _bodyBudget < _data.PieceCount))
+                return Fail("Invalid fragment body budget.");
+            if (!gameObject.scene.isLoaded) return Fail("The fragment scene is unloading.");
+            var adapter = ResolveSource();
+            if (!ResolveSlots(adapter, out bool changed)) return false;
+            if (!changed) return true;
 #if UNITY_EDITOR
             string issue = CheckRecipe?.Invoke(this);
             if (!string.IsNullOrEmpty(issue)) return Fail(issue);
 #endif
-            if (!selected.Warm(_prewarm, _retained)) return Fail("Insufficient fragment particle capacity for prewarm.");
-            pool = selected;
+            if (!Warm()) return false;
             binding = adapter;
             boundSource = _source;
             try { _onPrepared.Invoke(); }
             catch (Exception exception) { Debug.LogException(exception); }
-            return pool == selected && isActiveAndEnabled && selected.Stage && _source == boundSource ||
-                   Fail("The fragment binding changed during preparation.");
+            if (!isActiveAndEnabled || !PoolAt(0)?.Stage || !_source || _source != boundSource ||
+                binding != adapter || ResolveSource() != adapter)
+                return Fail("The fragment binding changed during preparation.");
+            // A listener can edit fields of an existing group without going through a setter.
+            if (!ResolveSlots(adapter, out changed)) return false;
+            return !changed || Fail("The fragment groups changed during preparation.");
+        }
+
+        private IFragmentOps ResolveSource() => _source == boundSource && _source is not IAdapterShell
+            ? binding : FragmentSourceResolver.Resolve(_source);
+
+        private bool ResolveSlots(IFragmentOps adapter, out bool changed)
+        {
+            var extras = AdditionalGroups;
+            changed = binding == null || adapter != binding || slots.Length != extras.Length + 1;
+            if (slots.Length != extras.Length + 1) slots = new FragmentSlot[extras.Length + 1];
+            for (int i = 0; i < slots.Length; ++i)
+            {
+                if (!ResolveSlot(i, i == 0 ? null : extras[i - 1], adapter, out var slot))
+                    return i == 0 ? false : Fail($"Group {i} — {LastError}");
+                changed |= !slot.SameBinding(slots[i]);
+                slots[i] = slot;
+            }
+            return true;
+        }
+
+        private bool ResolveSlot(int index, FragmentGroupSettings group, IFragmentOps adapter, out FragmentSlot slot)
+        {
+            slot = default;
+            if (index != 0 && group == null) return Fail("Missing group settings.");
+            if (group != null && !group.Enabled) return true;
+            var data = group == null ? _data : group.Data;
+            var motion = group == null ? _motion : group.Motion;
+            if (!data) return Fail("Assign baked FragmentData.");
+            if (!data.Validate(adapter, motion, out string error)) return Fail(error);
+            slot.Optional = group != null && group.Optional;
+            slot.Prewarm = group?.Prewarm ?? _prewarm;
+            slot.Retained = group?.Retained ?? _retained;
+            slot.Capacity = group?.Capacity ?? _capacity;
+            if (slot.Capacity < 1 || slot.Prewarm < 0 || slot.Prewarm > slot.Retained || slot.Prewarm > slot.Capacity)
+                return Fail("Invalid fragment prewarm, retention or group capacity.");
+            slot.Settings = new FragmentPlaybackSettings(this, group);
+            if (!slot.Settings.IsValid) return Fail("Invalid fragment motion or lifetime.");
+#if UNITY_EDITOR
+            slot.PiecesRoot = group == null ? _piecesRoot : group.PiecesRoot;
+#endif
+            bool particles = motion == FragmentMotion.PhysicsParticles;
+            if ((motion == FragmentMotion.Physics3D || particles) && !SupportsRigidPose(adapter.Raw.transform))
+                return Fail("Bake reflected, non-uniform or sheared geometry before using 3D physics.");
+            var scene = gameObject.scene;
+            FragmentParticleWorld world = null;
+            if (particles)
+            {
+                if (adapter.Raw.transform.lossyScale != Vector3.one)
+                    return Fail("Bake the source at unit scale for Physics Particles.");
+                world = group == null ? _particleWorld : group.ParticleWorld;
+                if (!world || !world.isActiveAndEnabled || world.gameObject.scene != scene)
+                    return Fail("Assign an active fragment particle world in this scene.");
+                if (!world.Prepare()) return Fail(world.LastError);
+            }
+            slot.Pool = FragmentStage.Get(scene, data, motion, world, index, slot.Optional);
+            return slot.Pool != null || Fail("The fragment stage is closing.");
+        }
+
+        private bool Warm()
+        {
+            // Check the combined request before any required group takes persistent GPU slots.
+            for (int i = 0; i < slots.Length; ++i)
+            {
+                ref readonly var slot = ref slots[i];
+                if (slot.Optional || slot.Pool == null || !slot.Pool.World || slot.Prewarm == 0) continue;
+                var world = slot.Pool.World;
+                long needed = 0;
+                for (int j = 0; j <= i; ++j)
+                {
+                    ref readonly var required = ref slots[j];
+                    var pool = required.Pool;
+                    if (required.Optional || pool == null || pool.World != world) continue;
+                    int count = required.Prewarm - pool.Groups.CountActive - pool.Groups.CountAvailable;
+                    if (count <= 0) continue;
+                    needed += (long)count * pool.Bodies;
+                }
+                if (!slot.Pool.Stage.MakeRoom(world, needed))
+                    return Fail($"Insufficient fragment particle capacity for prewarm of group {i}.");
+            }
+            for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < slots.Length; ++i)
+            {
+                ref readonly var slot = ref slots[i];
+                var pool = slot.Pool;
+                if (pool == null || slot.Optional != (pass == 1)) continue;
+                int count = slot.Prewarm;
+                if (slot.Optional && pool.World && count > 0)
+                {
+                    // Parked GPU pieces retain slots. Leave room for required groups with zero prewarm.
+                    int free = pool.World.Capacity - pool.World.ReservedCount;
+                    foreach (var required in slots)
+                        if (!required.Optional && required.Pool != null && required.Pool.World == pool.World &&
+                            required.Pool.Groups.CountAvailable == 0)
+                            free -= required.Pool.Bodies;
+                    int parked = pool.Groups.CountActive + pool.Groups.CountAvailable;
+                    count = Mathf.Min(count, parked + Mathf.Max(0, free) / pool.Bodies);
+                }
+                if (!pool.Warm(count, slot.Retained))
+                    return Fail($"Insufficient fragment particle capacity for prewarm of group {i}.");
+            }
+            return true;
         }
 
         private static bool SupportsRigidPose(Transform source)

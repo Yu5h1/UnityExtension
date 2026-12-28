@@ -50,23 +50,48 @@ namespace Yu5h1Lib
     /// <summary>Final state published only after the matching group has been returned.</summary>
     public enum FragmentEnd { Completed, Cancelled, SceneUnloaded }
 
-    /// <summary>A borrow token. A stale copy cannot inspect or cancel a subsequent use of the same group.</summary>
+    /// <summary>Read-only view of a particular group in one playback generation.</summary>
+    public readonly struct FragmentGroupPlayback
+    {
+        private readonly FragmentPerformance play;
+        private readonly int id, index;
+
+        internal FragmentGroupPlayback(FragmentPerformance play, int id, int index)
+        {
+            this.play = play;
+            this.id = id;
+            this.index = index;
+        }
+
+        private FragmentGroup Group => play != null && play.Matches(id) ? play.GroupAt(index) : null;
+        public bool IsActive => Group != null;
+        public GameObject Root => Group?.Root;
+        public int PieceCount => Group?.Count ?? 0;
+    }
+
+    /// <summary>One generation owns every participating group. Stale tokens cannot affect later plays.</summary>
     public readonly struct FragmentPlayback
     {
-        private readonly FragmentGroup group;
+        private readonly FragmentPerformance play;
 
-        internal FragmentPlayback(FragmentGroup group, int id)
+        internal FragmentPlayback(FragmentPerformance play, int id)
         {
-            this.group = group;
+            this.play = play;
             Id = id;
         }
 
         public int Id { get; }
-        public bool IsActive => group != null && group.Matches(Id);
-        public GameObject Root => IsActive ? group.Root : null;
-        public int PieceCount => IsActive ? group.Count : 0;
-        /// <summary>Applies a world-space velocity change to live 3D bodies in this generation only.</summary>
-        public int Push(Vector3 velocityChange) => IsActive ? group.Push(velocityChange) : 0;
-        public bool Cancel() => IsActive && group.Finish(FragmentEnd.Cancelled);
+        public bool IsActive => play != null && play.Matches(Id);
+        public int ActiveGroupCount => IsActive ? play.ActiveCount : 0;
+        public int PieceCount => IsActive ? play.PieceCount : 0;
+        public GameObject Root => GetGroup(0).Root;
+
+        /// <summary>Zero is the primary group. Disabled, skipped or returned slots have no live view.</summary>
+        public FragmentGroupPlayback GetGroup(int index) => IsActive && play.GroupAt(index) != null
+            ? new FragmentGroupPlayback(play, Id, index) : default;
+
+        /// <summary>Applies a world-space velocity change to all live 3D bodies in this generation.</summary>
+        public int Push(Vector3 velocityChange) => IsActive ? play.Push(velocityChange) : 0;
+        public bool Cancel() => IsActive && play.Finish(FragmentEnd.Cancelled);
     }
 }

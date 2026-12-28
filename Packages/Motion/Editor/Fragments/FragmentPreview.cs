@@ -1,5 +1,6 @@
 // Render-only copies live in a private preview scene. They cannot call game events or enter a physics world.
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using UnityEditor;
 using UnityEngine;
@@ -11,15 +12,26 @@ namespace Yu5h1Lib.EditorExtension
     /// <summary>Scrubs launch trajectories without enabling any of the original behaviours.</summary>
     internal sealed class FragmentPreview : IDisposable
     {
+        private struct Piece
+        {
+            internal Renderer Visual;
+            internal Vector3 Position, Velocity, Spin;
+            internal Quaternion Rotation;
+        }
+
+        private sealed class Group
+        {
+            internal FragmentPlaybackSettings Settings;
+            internal int Seed;
+            internal bool Planar;
+            internal Vector3 Gravity;
+            internal Piece[] Pieces;
+        }
+
         private readonly PreviewRenderUtility _view;
-        private readonly Vector3[] _positions;
-        private readonly Quaternion[] _rotations;
-        private readonly Vector3[] _velocities;
-        private readonly Vector3[] _spins;
-        private readonly Vector3 _gravity;
-        private readonly bool _planar;
-        private readonly FragmentEffect _effect;
-        private readonly int _seed;
+        private readonly List<Group> _groups = new();
+        private bool _planar = true;
+        private float _duration;
         private Bounds _bounds;
         private double _start;
 
@@ -28,17 +40,7 @@ namespace Yu5h1Lib.EditorExtension
 
         public FragmentPreview(FragmentEffect effect, int seed)
         {
-            _effect = effect;
-            _seed = seed;
             var snapshot = FragmentSourceSnapshot.Capture(FragmentSourceResolver.Resolve(effect.Source));
-            var template = effect.Data.Template.transform;
-            _planar = effect.Motion == FragmentMotion.Physics2D ||
-                effect.Motion == FragmentMotion.Procedural && template.GetChild(0).TryGetComponent<Rigidbody2D>(out _);
-            _gravity = _planar ? (Vector3)Physics2D.gravity : Physics.gravity;
-            _positions = new Vector3[template.childCount];
-            _rotations = new Quaternion[template.childCount];
-            _velocities = new Vector3[template.childCount];
-            _spins = new Vector3[template.childCount];
             _view = new PreviewRenderUtility();
             try
             {
@@ -46,20 +48,11 @@ namespace Yu5h1Lib.EditorExtension
                 _view.AddSingleGO(Root.gameObject);
                 Root.rotation = snapshot.Rotation;
                 Root.localScale = snapshot.Scale;
-                for (int i = 0; i < template.childCount; i++)
+                foreach (var recipe in FragmentRecipeCheck.Groups(effect))
                 {
-                    var original = template.GetChild(i);
-                    var visual = CopyVisual(original, Root, snapshot);
-                    var copy = visual.transform;
-                    copy.localPosition = original.localPosition;
-                    copy.localRotation = original.localRotation;
-                    copy.localScale = original.localScale;
-                    _positions[i] = copy.position;
-                    _rotations[i] = copy.rotation;
-                    if (i == 0)
-                        _bounds = visual.bounds;
-                    else
-                        _bounds.Encapsulate(visual.bounds);
+                    var settings = new FragmentPlaybackSettings(effect, recipe.Settings);
+                    AddGroup(recipe.Data.Template.transform, recipe.Motion, snapshot, settings,
+                        recipe.Settings?.OverrideLaunch == true ? settings.Seed : seed);
                 }
                 Frame();
             }
@@ -68,6 +61,34 @@ namespace Yu5h1Lib.EditorExtension
                 Dispose();
                 throw;
             }
+        }
+
+        private void AddGroup(Transform template, FragmentMotion motion, FragmentSourceSnapshot snapshot,
+            FragmentPlaybackSettings settings, int seed)
+        {
+            bool planar = motion == FragmentMotion.Physics2D ||
+                motion == FragmentMotion.Procedural && template.GetChild(0).TryGetComponent<Rigidbody2D>(out _);
+            _planar &= planar;
+            _duration = Mathf.Max(_duration, settings.Hold ? 1.5f : Mathf.Clamp(settings.Duration, 0.25f, 1.5f));
+            var pieces = new Piece[template.childCount];
+            for (int i = 0; i < pieces.Length; i++)
+            {
+                var original = template.GetChild(i);
+                var visual = CopyVisual(original, Root, snapshot);
+                var copy = visual.transform;
+                copy.SetLocalPositionAndRotation(original.localPosition, original.localRotation);
+                copy.localScale = original.localScale;
+                pieces[i] = new Piece { Visual = visual, Position = copy.position, Rotation = copy.rotation };
+                if (_groups.Count == 0 && i == 0)
+                    _bounds = visual.bounds;
+                else
+                    _bounds.Encapsulate(visual.bounds);
+            }
+            _groups.Add(new Group
+            {
+                Settings = settings, Seed = seed, Planar = planar,
+                Gravity = planar ? (Vector3)Physics2D.gravity : Physics.gravity, Pieces = pieces
+            });
         }
 
         private static Renderer CopyVisual(Transform original, Transform parent, FragmentSourceSnapshot snapshot)
@@ -133,14 +154,19 @@ namespace Yu5h1Lib.EditorExtension
         private void PlayFrom(Vector3 point)
         {
             var hit = new FragmentHit(point, Vector3.up);
-            for (int i = 0; i < _positions.Length; i++)
+            foreach (var group in _groups)
             {
-                FragmentLaunch.Calculate(hit, _positions[i], _seed, i, _effect.Speed, _effect.Spin,
-                    _effect.Direction, out _velocities[i], out _spins[i]);
-                if (_planar)
+                var settings = group.Settings;
+                for (int i = 0; i < group.Pieces.Length; i++)
                 {
-                    _velocities[i].z = 0;
-                    _spins[i].x = _spins[i].y = 0;
+                    ref var piece = ref group.Pieces[i];
+                    FragmentLaunch.Calculate(hit, piece.Position, group.Seed, i, settings.Speed, settings.Spin,
+                        settings.Direction, out piece.Velocity, out piece.Spin);
+                    if (group.Planar)
+                    {
+                        piece.Velocity.z = 0;
+                        piece.Spin.x = piece.Spin.y = 0;
+                    }
                 }
             }
             _start = EditorApplication.timeSinceStartup;
@@ -149,11 +175,17 @@ namespace Yu5h1Lib.EditorExtension
 
         internal void Sample(float time)
         {
-            for (int i = 0; i < _positions.Length; i++)
+            foreach (var group in _groups)
             {
-                var position = _positions[i] + _velocities[i] * time + _gravity * (0.5f * time * time);
-                var rotation = Quaternion.AngleAxis(_spins[i].magnitude * Mathf.Rad2Deg * time, _spins[i]);
-                Root.GetChild(i).SetPositionAndRotation(position, rotation * _rotations[i]);
+                bool visible = time == 0f || group.Settings.Hold || time < group.Settings.Duration;
+                foreach (var piece in group.Pieces)
+                {
+                    piece.Visual.enabled = visible;
+                    if (!visible) continue;
+                    var position = piece.Position + piece.Velocity * time + group.Gravity * (0.5f * time * time);
+                    var rotation = Quaternion.AngleAxis(piece.Spin.magnitude * Mathf.Rad2Deg * time, piece.Spin);
+                    piece.Visual.transform.SetPositionAndRotation(position, rotation * piece.Rotation);
+                }
             }
         }
 
@@ -175,8 +207,7 @@ namespace Yu5h1Lib.EditorExtension
             if (Playing)
             {
                 float t = (float)(EditorApplication.timeSinceStartup - _start);
-                float duration = Mathf.Min(1.5f, Mathf.Max(0.25f, _effect.Duration));
-                if (t >= duration)
+                if (t >= _duration)
                     Playing = false;
                 Sample(Playing ? t : 0f);
             }

@@ -65,6 +65,232 @@ namespace Yu5h1Lib.Tests
         }
 
         [Test]
+        public void RequiredGroupsReserveBeforeOptionalGroupsAndRollbackTogether()
+        {
+            var first = new FragmentGroupSettings { Data = data, Motion = FragmentMotion.Physics3D };
+            var last = new FragmentGroupSettings { Data = data, Motion = FragmentMotion.Physics3D };
+            effect.AdditionalGroups = new[] { first, new FragmentGroupSettings { Enabled = false }, last };
+            int commits = 0, plays = 0, returns = 0;
+            effect.OnPlay.AddListener(_ => plays++);
+            effect.OnRecycled.AddListener((_, _) => returns++);
+            Assert.IsTrue(effect.Prepare(), effect.LastError);
+            Assert.IsFalse(effect.TryPlay(hit, out _, () => ++commits));
+            StringAssert.Contains("Group 3", effect.LastError);
+            Assert.AreEqual(0, plays + returns + commits);
+            foreach (int slot in new[] { 0, 1, 3 })
+            {
+                Assert.AreEqual(0, effect.GetActiveCount(slot));
+                Assert.AreEqual(1, effect.GetAvailableCount(slot));
+            }
+            first.Optional = true;
+            first.Data = null;
+            Assert.IsFalse(effect.TryPlay(hit, out _, () => ++commits));
+            StringAssert.Contains("Group 1", effect.LastError);
+            first.Data = data;
+            Assert.IsTrue(effect.TryPlay(hit, out var token, () => ++commits), effect.LastError);
+            Assert.AreEqual(1, effect.LastSkippedGroupCount);
+            Assert.AreEqual(2, token.ActiveGroupCount);
+            Assert.AreEqual(2, token.PieceCount);
+            Assert.AreEqual(2, token.Push(Vector3.right));
+            Assert.IsFalse(token.GetGroup(1).IsActive || token.GetGroup(2).IsActive);
+            Assert.IsNull(token.GetGroup(-1).Root);
+            Assert.IsNull(token.GetGroup(4).Root);
+            Assert.AreNotSame(token.Root, token.GetGroup(3).Root);
+            Assert.IsTrue(token.Cancel());
+            Assert.AreEqual(1, commits);
+            Assert.AreEqual(1, plays);
+            Assert.AreEqual(1, returns);
+            first.Motion = FragmentMotion.Procedural;
+            Assert.IsTrue(effect.TryPlay(hit, out var all), effect.LastError);
+            Assert.AreEqual(0, effect.LastSkippedGroupCount);
+            Assert.AreEqual(3, all.ActiveGroupCount);
+            Assert.IsFalse(all.GetGroup(1).Root.GetComponentInChildren<Collider>().enabled);
+            Assert.AreEqual(2, all.Push(Vector3.right));
+            Assert.IsTrue(all.Cancel());
+        }
+
+        [Test]
+        public void PreparationListenerCannotCommitAnOutdatedRequiredGroup()
+        {
+            var extra = new FragmentGroupSettings { Enabled = false, Motion = FragmentMotion.Physics3D };
+            effect.AdditionalGroups = new[] { extra };
+            int commits = 0;
+            effect.OnPrepared.AddListener(() => extra.Enabled = true);
+            Assert.IsFalse(effect.TryPlay(hit, out _, () => ++commits));
+            Assert.AreEqual(0, commits);
+            extra.Data = data;
+            Assert.IsTrue(effect.TryPlay(hit, out var next, () => ++commits), effect.LastError);
+            Assert.AreEqual(2, next.ActiveGroupCount);
+            Assert.AreEqual(1, commits);
+            Assert.IsTrue(next.Cancel());
+        }
+
+        [Test]
+        public void LaunchOverridesDoNotLeakBetweenIdenticalTemplatesOrBorrows()
+        {
+            int prepares = 0;
+            effect.OnPrepared.AddListener(() => ++prepares);
+            var extra = new FragmentGroupSettings { Data = data, Motion = FragmentMotion.Physics3D,
+                OverrideLaunch = true, Seed = 53, Speed = 8, Direction = Vector3.forward, Spin = 0 };
+            effect.Speed = effect.Spin = 0;
+            effect.AdditionalGroups = new[] { extra };
+            Assert.IsTrue(effect.TryPlay(hit, out var token), effect.LastError);
+            var group = token.GetGroup(1);
+            FragmentLaunch.Calculate(hit, Vector3.right, 53, 0, 8, 0, Vector3.forward, out var velocity, out _);
+            Assert.AreEqual(velocity, group.Root.GetComponentInChildren<Rigidbody>().linearVelocity);
+            Assert.AreEqual(Vector3.zero, token.Root.GetComponentInChildren<Rigidbody>().linearVelocity);
+            extra.OverrideLaunch = false;
+            Assert.IsTrue(token.Cancel());
+            Assert.IsTrue(effect.TryPlay(hit, out var next), effect.LastError);
+            Assert.AreEqual(1, prepares);
+            Assert.IsFalse(group.IsActive);
+            Assert.IsNull(group.Root);
+            Assert.AreEqual(Vector3.zero, next.GetGroup(1).Root.GetComponentInChildren<Rigidbody>().linearVelocity);
+            Assert.IsTrue(next.Cancel());
+        }
+
+        [UnityTest]
+        public IEnumerator EarlyPrimaryReturnAndReentrantReplayShareOneEventSequence()
+        {
+            effect.Hold = false;
+            effect.Duration = 0;
+            var extra = new FragmentGroupSettings { Data = data, Motion = FragmentMotion.Procedural,
+                OverrideLifetime = true, Duration = 0.15f, Fade = 0 };
+            effect.AdditionalGroups = new[] { extra };
+            int plays = 0, completes = 0, returns = 0;
+            int completed = 0, recycled = 0;
+            bool replayed = false;
+            FragmentPlayback next = default;
+            effect.OnPlay.AddListener(_ => ++plays);
+            effect.OnComplete.AddListener(id => { ++completes; completed = id; });
+            effect.OnRecycled.AddListener((id, reason) =>
+            {
+                ++returns;
+                if (reason != FragmentEnd.Completed) return;
+                recycled = id;
+                effect.gameObject.SetActive(true);
+                replayed = effect.TryPlay(hit, out next);
+            });
+            Time.captureDeltaTime = 0.02f;
+            Assert.IsTrue(effect.TryPlay(hit, out var first, () => effect.gameObject.SetActive(false)), effect.LastError);
+            var tail = first.GetGroup(1);
+            yield return null;
+            yield return null;
+            Assert.IsTrue(first.IsActive && tail.IsActive);
+            Assert.IsNull(first.Root);
+            Assert.AreEqual(1, first.ActiveGroupCount);
+            Assert.AreEqual(1, first.PieceCount);
+            Assert.AreEqual(0, completes + returns);
+            for (int i = 0; i < 15 && first.IsActive; ++i) yield return null;
+            Assert.IsTrue(replayed && next.IsActive, effect.LastError);
+            Assert.AreEqual(first.Id, completed);
+            Assert.AreEqual(first.Id, recycled);
+            Assert.AreEqual(2, plays);
+            Assert.AreEqual(1, returns);
+            Assert.AreEqual(1, completes);
+            Assert.IsFalse(tail.IsActive || first.Cancel());
+            Assert.AreEqual(0, first.Push(Vector3.up));
+            Assert.AreEqual(2, next.ActiveGroupCount);
+            Assert.IsTrue(next.Cancel());
+            Assert.AreEqual(2, returns);
+            Assert.AreEqual(1, completes);
+        }
+
+        [UnityTest]
+        public IEnumerator DamagedExtraGroupCancelsAllAndCanBeRebuilt()
+        {
+            effect.AdditionalGroups = new[] { new FragmentGroupSettings { Data = data, Motion = FragmentMotion.Physics3D } };
+            var ends = new List<FragmentEnd>();
+            effect.OnRecycled.AddListener((_, reason) => ends.Add(reason));
+            Assert.IsTrue(effect.TryPlay(hit, out var first), effect.LastError);
+            var primary = first.Root;
+            Object.Destroy(first.GetGroup(1).Root.GetComponentInChildren<Rigidbody>());
+            yield return null;
+            yield return null;
+            Assert.IsFalse(first.IsActive || primary.activeSelf);
+            CollectionAssert.AreEqual(new[] { FragmentEnd.Cancelled }, ends);
+            Assert.IsTrue(effect.TryPlay(hit, out var next), effect.LastError);
+            Assert.AreSame(primary, next.Root);
+            Assert.AreEqual(2, next.Push(Vector3.up));
+            Assert.IsTrue(next.Cancel());
+        }
+
+        [Test]
+        public void GpuPrewarmIsAtomicAndLeavesSpaceForRequiredColdGroup()
+        {
+            if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback)
+                Assert.Ignore("Compute shaders and async readback required.");
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            SceneManager.MoveGameObjectToScene(floor, scene);
+            var world = floor.AddComponent<FragmentParticleWorld>();
+            Assert.IsTrue(world.Configure(1, floor.GetComponent<BoxCollider>()));
+            template.GetComponentInChildren<BoxCollider>(true).size = new Vector3(0.1f, 0.045f, 0.1f);
+            effect.Motion = FragmentMotion.Procedural;
+            effect.AdditionalGroups = new[]
+            {
+                new FragmentGroupSettings { Data = data, Motion = FragmentMotion.PhysicsParticles,
+                    ParticleWorld = world },
+                new FragmentGroupSettings { Data = data, Motion = FragmentMotion.PhysicsParticles,
+                    ParticleWorld = world }
+            };
+            Assert.IsFalse(effect.Prepare());
+            Assert.AreEqual(0, world.ReservedCount);
+            effect.AdditionalGroups[0].Prewarm = 0;
+            effect.AdditionalGroups[1].Prewarm = 0;
+            Assert.IsFalse(effect.TryPlay(hit, out _));
+            Assert.AreEqual(0, world.ReservedCount);
+            effect.AdditionalGroups[0].Optional = true;
+            effect.AdditionalGroups[0].Prewarm = 1;
+            Assert.IsTrue(effect.Prepare(), effect.LastError);
+            Assert.AreEqual(0, world.ReservedCount);
+            Assert.IsTrue(effect.TryPlay(hit, out var token), effect.LastError);
+            Assert.IsTrue(token.GetGroup(2).IsActive);
+            Assert.IsFalse(token.GetGroup(1).IsActive);
+            Assert.AreEqual(1, effect.LastSkippedGroupCount);
+            Assert.AreEqual(1, world.ActiveCount);
+            Assert.IsTrue(token.Cancel());
+            Assert.AreEqual(0, world.ActiveCount);
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        public void RequiredGroupCanReclaimIdleOptionalGpuCapacity(int prewarm)
+        {
+            if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback)
+                Assert.Ignore("Compute shaders and async readback required.");
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            SceneManager.MoveGameObjectToScene(floor, scene);
+            var world = floor.AddComponent<FragmentParticleWorld>();
+            Assert.IsTrue(world.Configure(1, floor.GetComponent<BoxCollider>()));
+            template.GetComponentInChildren<BoxCollider>(true).size = new Vector3(0.1f, 0.045f, 0.1f);
+            effect.Motion = FragmentMotion.Procedural;
+            var required = new FragmentGroupSettings { Data = data,
+                Motion = FragmentMotion.PhysicsParticles, ParticleWorld = world };
+            effect.AdditionalGroups = new[]
+            {
+                new FragmentGroupSettings { Data = data, Motion = FragmentMotion.PhysicsParticles,
+                    ParticleWorld = world },
+                required
+            };
+            Assert.IsFalse(effect.Prepare());
+            Assert.AreEqual(0, world.ReservedCount);
+            effect.AdditionalGroups[0].Optional = true;
+            required.Enabled = false;
+            required.Prewarm = prewarm;
+            Assert.IsTrue(effect.TryPlay(hit, out var first), effect.LastError);
+            Assert.IsTrue(first.GetGroup(1).IsActive);
+            Assert.IsTrue(first.Cancel());
+            Assert.AreEqual(1, world.ReservedCount);
+            required.Enabled = true;
+            Assert.IsTrue(effect.TryPlay(hit, out var next), effect.LastError);
+            Assert.IsFalse(next.GetGroup(1).IsActive);
+            Assert.IsTrue(next.GetGroup(2).IsActive);
+            Assert.AreEqual(0, effect.GetAvailableCount(1));
+            Assert.AreEqual(1, world.ActiveCount);
+            Assert.IsTrue(next.Cancel());
+        }
+
+        [Test]
         public void ParticlesRequireAPlateAndLocalWorldBeforeCommit()
         {
             effect.Motion = FragmentMotion.PhysicsParticles;
@@ -329,11 +555,13 @@ namespace Yu5h1Lib.Tests
         [UnityTest]
         public IEnumerator SceneUnloadCancelsEvenWhenPaused()
         {
+            effect.AdditionalGroups = new[] { new FragmentGroupSettings { Data = data, Motion = FragmentMotion.Physics3D } };
             Time.timeScale = 0;
             FragmentEnd? end = null;
             int callbacks = 0;
             effect.OnRecycled.AddListener((id, reason) => { callbacks++; end = reason; });
             Assert.IsTrue(effect.TryPlay(hit, out var token));
+            Assert.AreEqual(2, token.ActiveGroupCount);
             yield return SceneManager.UnloadSceneAsync(scene);
             Assert.AreEqual(FragmentEnd.SceneUnloaded, end);
             Assert.AreEqual(1, callbacks);
