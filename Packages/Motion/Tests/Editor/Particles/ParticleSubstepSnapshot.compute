@@ -1,0 +1,19 @@
+// Editor-only staging for a contiguous, active set in a diagnostic world.
+#pragma kernel Snapshot
+#define PARTICLE_WORLD_READ_ONLY
+#include "Packages/com.yu5h1.motion/Runtime/Particles/Shaders/ParticleWorldData.hlsl"
+
+RWStructuredBuffer<float4> _Samples;
+uint _SampleOffset;
+
+[numthreads(64, 1, 1)]
+void Snapshot(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _ActiveParticleCount)
+        return;
+    uint i = _ActiveParticles[id.x];
+    uint dst = _SampleOffset + 3 * i;
+    _Samples[dst] = _Position[i];
+    _Samples[dst + 1] = _Previous[i];
+    _Samples[dst + 2] = _Velocity[i];
+}

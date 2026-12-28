@@ -8,7 +8,7 @@ namespace Yu5h1Lib
 {
     /// <summary>
     ///   GPU solver behind a <see cref="ParticleWorld"/>, running its own copy of the compute
-    ///   shader Resources/Yu5h1LibParticleSolver (which implements ParticleSolver 1.2.0) so worlds
+    ///   shader Resources/Yu5h1LibParticleSolver (which implements ParticleSolver 1.6.0) so worlds
     ///   never share uniform state. Extensions run inside its step and reach its particle buffers
     ///   through <see cref="IParticleDataBinder"/> (ParticleExtensions EXT-02, EXT-03). Storage is sized
     ///   from the world's capacity when the world is first enabled. Entity changes are written to
@@ -117,7 +117,7 @@ namespace Yu5h1Lib
             "CollideShapes", "MatchRigidGroups", "UpdateVelocities", "ClearCells", "InsertCells",
             "ApplyMedia", "TransformRange", "TransformGroups", "UpdateConstraintParameters",
             "InsertSleepingCells", "PushSleepingByShapes", "RebaseParticles", "RebaseRigidGroups",
-            "CollideSegments"
+            "CollideSegments", "StabilizeRigidContacts"
         };
 
         readonly ComputeShader _shader;
@@ -155,6 +155,19 @@ namespace Yu5h1Lib
         ComputeBuffer _media;
         ComputeBuffer _constraintStaging;
         GpuCollider[] _colliderData = Array.Empty<GpuCollider>();
+#if UNITY_EDITOR
+        internal enum SampleStage { Predicted, Collided, Matched, Stabilized, Velocity }
+
+        /// <summary>Editor diagnostics may copy particle buffers between dispatches without a CPU wait.</summary>
+        internal Action<int, SampleStage> SampleSubstep;
+
+        /// <summary>Read a box from the most recent upload by its packed index, preserving the sampled axes.</summary>
+        internal (Vector3 center, Vector3 right, Vector3 up) UploadedBox(int index)
+        {
+            GpuCollider pose = _colliderData[index];
+            return (pose.center, pose.axisX, pose.axisY);
+        }
+#endif
         GpuMedium[] _mediumData = Array.Empty<GpuMedium>();
         Vector3 _origin;
         float _maxRadius;
@@ -298,7 +311,8 @@ namespace Yu5h1Lib
         {
             if (_disposed || (_activeParticles.Count == 0 && _sleepingParticles.Count == 0))
                 return;
-            UploadColliders(colliders, settings.interpolateColliders ? settings.substeps : 1);
+            UploadColliders(colliders, settings.interpolateColliders ? settings.substeps : 1,
+                settings.sweepPlateContacts, settings.interpolateColliders);
             UploadMedia(media);
             float substep = deltaTime / settings.substeps;
             _shader.SetFloat("_Substep", substep);
@@ -318,10 +332,16 @@ namespace Yu5h1Lib
             _shader.SetInt("_CellCount", _cellCount);
 
             int particles = _activeParticles.Count;
+            bool stabilize = settings.stabilizeRigidContacts && _activeGroups.Count > 0 &&
+                (settings.groundMask != 0 || colliders?.Count > 0);
+            _shader.SetInt("_StabilizeRigidContacts", stabilize ? 1 : 0);
             for (int s = 0; s < settings.substeps && particles > 0; s++)
             {
                 _shader.SetInt("_SubstepIndex", s);
                 Dispatch(0, particles);
+#if UNITY_EDITOR
+                SampleSubstep?.Invoke(s, SampleStage.Predicted);
+#endif
                 Dispatch(8, _cellCount);
                 Dispatch(9, particles);
                 Dispatch(14, _sleepingParticles.Count);
@@ -332,9 +352,24 @@ namespace Yu5h1Lib
                 if (_segmentCount > 0 && colliders?.Count > 0)
                     Dispatch(18, _segmentCount);
                 Dispatch(5, particles);
+#if UNITY_EDITOR
+                SampleSubstep?.Invoke(s, SampleStage.Collided);
+#endif
                 extensions?.RunSubstep(s);
                 Dispatch(6, _activeGroups.Count);
+#if UNITY_EDITOR
+                SampleSubstep?.Invoke(s, SampleStage.Matched);
+#endif
+                if (stabilize)
+                    Dispatch(19, _activeGroups.Count);
+#if UNITY_EDITOR
+                if (settings.stabilizeRigidContacts)
+                    SampleSubstep?.Invoke(s, SampleStage.Stabilized);
+#endif
                 Dispatch(7, particles);
+#if UNITY_EDITOR
+                SampleSubstep?.Invoke(s, SampleStage.Velocity);
+#endif
             }
             if (_mediumData.Length > 0 && media.Count > 0)
                 Dispatch(10, particles);
@@ -760,7 +795,7 @@ namespace Yu5h1Lib
         ///   Pack sampled poses in substep order for one upload. A stationary scene shares one row.
         ///   Compute both ends in the current simulation frame, including on origin changes.
         /// </summary>
-        void UploadColliders(IReadOnlyList<ParticleColliderState> colliders, int substeps)
+        void UploadColliders(IReadOnlyList<ParticleColliderState> colliders, int substeps, bool sweep, bool interpolate)
         {
             int count = colliders?.Count ?? 0;
             int rows = 1;
@@ -771,7 +806,8 @@ namespace Yu5h1Lib
                         rows = substeps;
                         break;
                     }
-            int size = checked(count * rows);
+            bool history = sweep && interpolate;
+            int size = checked(count * (rows + (history ? 1 : 0)));
             if (_colliderData.Length < size)
                 _colliderData = new GpuCollider[Mathf.NextPowerOfTwo(size)];
             for (int k = 0; k < count; k++)
@@ -793,12 +829,12 @@ namespace Yu5h1Lib
                     angularVelocity = c.angularVelocity
                 };
                 _colliderData[(rows - 1) * count + k] = pose;
-                if (rows == 1)
+                if (rows == 1 && !history)
                     continue;
                 bool turning = c.moving && !c.rotation.Equals(c.previousRotation);
                 Quaternion inverse = turning ? Quaternion.Inverse(c.rotation) : Quaternion.identity;
                 Vector3 start = c.previousCenter - _origin;
-                for (int row = 0; row < rows - 1; row++)
+                for (int row = history ? -1 : 0; row < rows - 1; row++)
                 {
                     float t = (row + 1f) / rows;
                     if (c.moving)
@@ -820,7 +856,7 @@ namespace Yu5h1Lib
                             pose.axisZ = delta * c.axisZ;
                         }
                     }
-                    _colliderData[row * count + k] = pose;
+                    _colliderData[(row < 0 ? rows : row) * count + k] = pose;
                 }
             }
             if (size > _colliders.count)
@@ -832,6 +868,7 @@ namespace Yu5h1Lib
                 _colliders.SetData(_colliderData, 0, 0, size);
             _shader.SetInt("_ColliderCount", count);
             _shader.SetInt("_ColliderPoseCount", rows);
+            _shader.SetInt("_PlateSweep", sweep ? (history ? 2 : 1) : 0);
         }
 
         void UploadMedia(IReadOnlyList<ParticleMedium> media)

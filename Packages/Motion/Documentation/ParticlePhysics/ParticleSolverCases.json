@@ -1,7 +1,7 @@
 {
   "schema": "yu5h1.motion.particle-solver-cases",
-  "version": "1.4.0",
-  "spec": "ParticleSolver 1.4.0",
+  "version": "1.6.0",
+  "spec": "ParticleSolver 1.6.0",
   "units": {
     "length": "m",
     "time": "s",
@@ -2269,6 +2269,484 @@
           {
             "index": 0,
             "broken": false
+          }
+        ]
+      },
+      "tolerance": {
+        "position": 1e-05,
+        "velocity": 0.001
+      }
+    },
+    {
+      "id": "PSOLVE-CASE-26",
+      "name": "形狀匹配後恢復剛體群支撐",
+      "covers": [
+        "SOLVER-09",
+        "SOLVER-15",
+        "SOLVER-16"
+      ],
+      "world": {
+        "fixedDeltaTime": 0.01,
+        "substeps": 1,
+        "gravity": [
+          0,
+          0,
+          0
+        ],
+        "damping": 0.0,
+        "sor": 1.0,
+        "contactWeight": 1.0,
+        "frictionStatic": 0.4,
+        "frictionKinetic": 0.2,
+        "maxDepenetrationSpeed": 5.0,
+        "groundY": 0,
+        "stabilizeRigidContacts": true
+      },
+      "particles": [
+        {
+          "position": [
+            -0.03125,
+            0.0078125,
+            -0.03125
+          ],
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 1,
+          "category": 1
+        },
+        {
+          "position": [
+            -0.03125,
+            0.0078125,
+            0.03125
+          ],
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 1,
+          "category": 1
+        },
+        {
+          "position": [
+            -0.03125,
+            0.0703125,
+            -0.03125
+          ],
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 1,
+          "category": 1
+        },
+        {
+          "position": [
+            -0.03125,
+            0.0703125,
+            0.03125
+          ],
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 1,
+          "category": 1
+        },
+        {
+          "position": [
+            0.03125,
+            0.0078125,
+            -0.03125
+          ],
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 1,
+          "category": 1
+        },
+        {
+          "position": [
+            0.03125,
+            0.0078125,
+            0.03125
+          ],
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 1,
+          "category": 1
+        },
+        {
+          "position": [
+            0.03125,
+            0.0703125,
+            -0.03125
+          ],
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 1,
+          "category": 1
+        },
+        {
+          "position": [
+            0.03125,
+            0.0703125,
+            0.03125
+          ],
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 1,
+          "category": 1
+        }
+      ],
+      "rigidGroups": [
+        {
+          "particles": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ]
+        }
+      ],
+      "steps": 1,
+      "derivation": "底層四點接地後上移 1/128 m。匹配恢復原形，質心上移 1/256 m，底層仍穿入 1/256 m。整群再上移 1/256 m，沿用匹配前的零位移，末速為零。",
+      "expected": {
+        "particles": [
+          {
+            "index": 0,
+            "position": [
+              -0.03125,
+              0.015625,
+              -0.03125
+            ],
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "index": 1,
+            "position": [
+              -0.03125,
+              0.015625,
+              0.03125
+            ],
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "index": 2,
+            "position": [
+              -0.03125,
+              0.078125,
+              -0.03125
+            ],
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "index": 3,
+            "position": [
+              -0.03125,
+              0.078125,
+              0.03125
+            ],
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "index": 4,
+            "position": [
+              0.03125,
+              0.015625,
+              -0.03125
+            ],
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "index": 5,
+            "position": [
+              0.03125,
+              0.015625,
+              0.03125
+            ],
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "index": 6,
+            "position": [
+              0.03125,
+              0.078125,
+              -0.03125
+            ],
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "index": 7,
+            "position": [
+              0.03125,
+              0.078125,
+              0.03125
+            ],
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "tolerance": {
+        "position": 1e-05,
+        "velocity": 0.001
+      }
+    },
+    {
+      "id": "PSOLVE-CASE-27",
+      "name": "斜向進入有限板",
+      "covers": [
+        "SOLVER-20"
+      ],
+      "world": {
+        "fixedDeltaTime": 0.01,
+        "substeps": 1,
+        "gravity": [
+          0,
+          0,
+          0
+        ],
+        "damping": 0.0,
+        "sor": 1.0,
+        "contactWeight": 1.0,
+        "frictionStatic": 0,
+        "frictionKinetic": 0,
+        "maxDepenetrationSpeed": 5.0,
+        "groundY": -1000.0,
+        "sweepPlateContacts": true,
+        "interpolateColliders": true
+      },
+      "particles": [
+        {
+          "position": [
+            2.03,
+            0.08,
+            0
+          ],
+          "velocity": [
+            -7,
+            -16,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 0,
+          "category": 1
+        }
+      ],
+      "colliders": [
+        {
+          "type": "box",
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "halfExtents": [
+            2,
+            0.04,
+            4.5
+          ],
+          "axisX": [
+            1,
+            0,
+            0
+          ],
+          "axisY": [
+            0,
+            1,
+            0
+          ],
+          "axisZ": [
+            0,
+            0,
+            1
+          ],
+          "mask": 4294967295
+        }
+      ],
+      "steps": 1,
+      "derivation": "到達擴張面時 x = 2.0193359375，仍在外側。抵達中面時 x = 1.995，已進入板內。保留切向，從原正側攔截。",
+      "expected": {
+        "particles": [
+          {
+            "index": 0,
+            "position": [
+              1.96,
+              0.055625,
+              0
+            ],
+            "velocity": [
+              -7,
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "tolerance": {
+        "position": 1e-05,
+        "velocity": 0.001
+      }
+    },
+    {
+      "id": "PSOLVE-CASE-28",
+      "name": "斜向離開有限板",
+      "covers": [
+        "SOLVER-20"
+      ],
+      "world": {
+        "fixedDeltaTime": 0.01,
+        "substeps": 1,
+        "gravity": [
+          0,
+          0,
+          0
+        ],
+        "damping": 0.0,
+        "sor": 1.0,
+        "contactWeight": 1.0,
+        "frictionStatic": 0,
+        "frictionKinetic": 0,
+        "maxDepenetrationSpeed": 5.0,
+        "groundY": -1000.0,
+        "sweepPlateContacts": true,
+        "interpolateColliders": true
+      },
+      "particles": [
+        {
+          "position": [
+            2.014,
+            0.055625,
+            0
+          ],
+          "velocity": [
+            10,
+            -13.5625,
+            0
+          ],
+          "invMass": 1.0,
+          "radius": 0.015625,
+          "group": 0,
+          "category": 1
+        }
+      ],
+      "colliders": [
+        {
+          "type": "box",
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "halfExtents": [
+            2,
+            0.04,
+            4.5
+          ],
+          "axisX": [
+            1,
+            0,
+            0
+          ],
+          "axisY": [
+            0,
+            1,
+            0
+          ],
+          "axisZ": [
+            0,
+            0,
+            1
+          ],
+          "mask": 4294967295
+        }
+      ],
+      "steps": 1,
+      "derivation": "到右上角最近距離為 (0.014 × 0.135625 + 0.015625 × 0.1) / hypot(0.1, 0.135625)，大於半徑 0.015625 m。全程無接觸。",
+      "expected": {
+        "particles": [
+          {
+            "index": 0,
+            "position": [
+              2.114,
+              -0.08,
+              0
+            ],
+            "velocity": [
+              10,
+              -13.5625,
+              0
+            ]
           }
         ]
       },

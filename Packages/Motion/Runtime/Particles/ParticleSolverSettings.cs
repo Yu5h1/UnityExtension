@@ -5,7 +5,7 @@ namespace Yu5h1Lib
 {
     /// <summary>
     ///   World-wide numerical settings of the particle solver, with the defaults and ranges of
-    ///   ParticleSolver 1.4.0 (Packages/Motion/Documentation/ParticlePhysics/ParticleSolver.md).
+    ///   ParticleSolver 1.6.0 (Packages/Motion/Documentation/ParticlePhysics/ParticleSolver.md).
     /// </summary>
     [Serializable]
     public sealed class ParticleSolverSettings
@@ -14,6 +14,10 @@ namespace Yu5h1Lib
         public int substeps = 30;
         [Tooltip("Sample moving colliders at the end of each substep. Call MarkTeleported when repositioning a pooled collider.")]
         public bool interpolateColliders;
+        [Tooltip("Recheck free rigid groups after shape matching. Translate the whole group out of residual contacts without adding launch velocity.")]
+        public bool stabilizeRigidContacts;
+        [Tooltip("Sweep the finite local Y faces of thin box colliders. Use with collider interpolation for moving plates and stabilization for rigid groups.")]
+        public bool sweepPlateContacts;
         public Vector3 gravity = new Vector3(0f, -9.81f, 0f);
         [Min(0f)]
         public float damping = 0f;

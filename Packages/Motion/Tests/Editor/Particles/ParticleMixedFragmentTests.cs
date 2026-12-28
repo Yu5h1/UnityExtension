@@ -12,7 +12,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 namespace Yu5h1Lib.Tests
 {
     /// <summary>Exercises rigid samples only. None of these templates declares a solid link.</summary>
-    public sealed class ParticleMixedFragmentTests
+    public sealed partial class ParticleMixedFragmentTests
     {
         const float Dt = ParticleBodyTestKit.Dt;
         const int Substeps = 8;

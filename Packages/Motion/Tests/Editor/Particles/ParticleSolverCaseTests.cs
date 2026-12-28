@@ -39,6 +39,8 @@ namespace Yu5h1Lib.Tests
             public float fixedDeltaTime, damping, sor, contactWeight, frictionStatic, frictionKinetic, maxDepenetrationSpeed, groundY;
             public int substeps;
             public bool interpolateColliders;
+            public bool stabilizeRigidContacts;
+            public bool sweepPlateContacts;
             public float[] gravity;
         }
         [Serializable] sealed class ParticleDefinition { public float[] position, velocity; public float invMass, radius; public int group; public uint category; }
@@ -137,6 +139,8 @@ namespace Yu5h1Lib.Tests
         {
             settings.substeps = world.substeps;
             settings.interpolateColliders = world.interpolateColliders;
+            settings.stabilizeRigidContacts = world.stabilizeRigidContacts;
+            settings.sweepPlateContacts = world.sweepPlateContacts;
             settings.gravity = V(world.gravity);
             settings.damping = world.damping;
             settings.sor = world.sor;

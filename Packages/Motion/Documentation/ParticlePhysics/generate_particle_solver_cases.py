@@ -246,8 +246,29 @@ add(id="PSOLVE-CASE-25", name="線段中點接觸球面", covers=["SOLVER-10", "
                              for i, p in enumerate(ends)], constraints=[dict(index=0, broken=False)]),
     tolerance=TOL_EXACT)
 
+cube = [[x / 32, 1 / 128 + y / 16, z / 32] for x in (-1, 1) for y in (0, 1) for z in (-1, 1)]
+add(id="PSOLVE-CASE-26", name="形狀匹配後恢復剛體群支撐", covers=["SOLVER-09", "SOLVER-15", "SOLVER-16"],
+    world=base(groundY=0, stabilizeRigidContacts=True),
+    particles=[P(p, radius=1 / 64, group=1) for p in cube], rigidGroups=[dict(particles=list(range(8)))], steps=1,
+    derivation="底層四點接地後上移 1/128 m。匹配恢復原形，質心上移 1/256 m，底層仍穿入 1/256 m。整群再上移 1/256 m，沿用匹配前的零位移，末速為零。",
+    expected=dict(particles=[dict(index=i, position=r7([x, y + 1 / 128, z]), velocity=[0, 0, 0])
+                             for i, (x, y, z) in enumerate(cube)]), tolerance=TOL_EXACT)
+
+finite_plate = dict(box, halfExtents=[2, .04, 4.5])
+for number, name, x, y, vx, vy, end, speed, proof in [
+    (27, "斜向進入有限板", 2.030, .080, -7, -16, [1.960, .055625, 0], [-7, 0, 0],
+     "到達擴張面時 x = 2.0193359375，仍在外側。抵達中面時 x = 1.995，已進入板內。保留切向，從原正側攔截。"),
+    (28, "斜向離開有限板", 2.014, .055625, 10, -13.5625, [2.114, -.080, 0], [10, -13.5625, 0],
+     "到右上角最近距離為 (0.014 × 0.135625 + 0.015625 × 0.1) / hypot(0.1, 0.135625)，大於半徑 0.015625 m。全程無接觸。")
+]:
+    add(id=f"PSOLVE-CASE-{number}", name=name, covers=["SOLVER-20"],
+        world=base(sweepPlateContacts=True, interpolateColliders=True, frictionStatic=0, frictionKinetic=0),
+        particles=[P((x, y, 0), vel=(vx, vy, 0), radius=1 / 64)], colliders=[finite_plate], steps=1,
+        derivation=proof, expected=dict(particles=[dict(index=0, position=end, velocity=speed)]),
+        tolerance=TOL_EXACT)
+
 doc = dict(
-    schema="yu5h1.motion.particle-solver-cases", version="1.4.0", spec="ParticleSolver 1.4.0",
+    schema="yu5h1.motion.particle-solver-cases", version="1.6.0", spec="ParticleSolver 1.6.0",
     units=dict(length="m", time="s", mass="kg"),
     comparison="只比對 expected 列出的欄位，逐分量絕對誤差不得超過該案例的 tolerance。steps 是固定步數，每步 fixedDeltaTime 秒、substeps 個子步驟。未列出的世界設定採 ParticleSolver 預設值。media 在步後階段依列出順序作用。collider 的 linearVelocity 表示每步開始時姿勢依此速度平移、表面速度等於該速度。constraints 的 restLength 為明確指定的靜止長度。32 位元浮點數下由 (x − p)/h 重建的速度誤差約為 ulp(|x|)/h，案例的起點、子步驟與容差依此設定。particles 的 position 是實體本地座標；有 pose 的案例以 pose（position 與 [w,x,y,z] rotation）放置，沒有 pose 時即世界座標。rigidGroups 的 particles 是群組成員索引，靜止形狀取自粒子本地位置。",
     cases=cases)
