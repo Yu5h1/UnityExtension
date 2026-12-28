@@ -41,6 +41,7 @@ namespace Yu5h1Lib
         public Vector3 velocity;
         public bool parked;
         public bool sleeping;
+        public bool segmentSelectionChanged;
         public uint category;
         public float radius;
     }

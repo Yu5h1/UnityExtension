@@ -101,6 +101,10 @@ namespace Yu5h1Lib
             Quaternion rotation = transform.rotation;
             if (_hasPrevious && !_teleported && deltaTime > 0f)
             {
+                state.previousCenter = _previousPosition;
+                state.previousRotation = _previousRotation;
+                state.rotation = rotation;
+                state.moving = !position.Equals(_previousPosition) || !rotation.Equals(_previousRotation);
                 state.linearVelocity = (position - _previousPosition) / deltaTime;
                 state.angularVelocity = AngularVelocity(rotation * Quaternion.Inverse(_previousRotation), deltaTime);
             }

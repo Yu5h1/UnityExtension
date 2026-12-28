@@ -116,7 +116,8 @@ namespace Yu5h1Lib
             "Predict", "ClearAccumulators", "SolveDistance", "SolveContacts", "ApplyAccumulated",
             "CollideShapes", "MatchRigidGroups", "UpdateVelocities", "ClearCells", "InsertCells",
             "ApplyMedia", "TransformRange", "TransformGroups", "UpdateConstraintParameters",
-            "InsertSleepingCells", "PushSleepingByShapes", "RebaseParticles", "RebaseRigidGroups"
+            "InsertSleepingCells", "PushSleepingByShapes", "RebaseParticles", "RebaseRigidGroups",
+            "CollideSegments"
         };
 
         readonly ComputeShader _shader;
@@ -125,6 +126,7 @@ namespace Yu5h1Lib
         readonly ParticleRangeAllocator _memberSlots;
         readonly List<uint> _activeParticles = new List<uint>();
         readonly List<uint> _activeConstraints = new List<uint>();
+        int _segmentCount;
         readonly List<uint> _activeGroups = new List<uint>();
         readonly List<uint> _sleepingParticles = new List<uint>();
         readonly List<ComputeBuffer> _buffers = new List<ComputeBuffer>();
@@ -255,6 +257,7 @@ namespace Yu5h1Lib
                     case ParticleWorldChangeKind.SetConstraints:
                         if (_entities.TryGetValue(change.entityId, out Entity tuned))
                             UpdateConstraintParameters(tuned);
+                        _listsDirty |= change.segmentSelectionChanged;
                         break;
                     case ParticleWorldChangeKind.SetCategory:
                     case ParticleWorldChangeKind.SetRadius:
@@ -295,7 +298,7 @@ namespace Yu5h1Lib
         {
             if (_disposed || (_activeParticles.Count == 0 && _sleepingParticles.Count == 0))
                 return;
-            UploadColliders(colliders);
+            UploadColliders(colliders, settings.interpolateColliders ? settings.substeps : 1);
             UploadMedia(media);
             float substep = deltaTime / settings.substeps;
             _shader.SetFloat("_Substep", substep);
@@ -326,6 +329,8 @@ namespace Yu5h1Lib
                 Dispatch(2, _activeConstraints.Count);
                 Dispatch(3, particles);
                 Dispatch(4, particles);
+                if (_segmentCount > 0 && colliders?.Count > 0)
+                    Dispatch(18, _segmentCount);
                 Dispatch(5, particles);
                 extensions?.RunSubstep(s);
                 Dispatch(6, _activeGroups.Count);
@@ -699,6 +704,7 @@ namespace Yu5h1Lib
             _listsDirty = false;
             _activeParticles.Clear();
             _activeConstraints.Clear();
+            _segmentCount = 0;
             _activeGroups.Clear();
             _sleepingParticles.Clear();
             _maxRadius = 0f;
@@ -721,7 +727,15 @@ namespace Yu5h1Lib
                     _maxRadius = Mathf.Max(_maxRadius, entity.rest.particles[i].radius);
                 }
                 for (int c = 0; c < entity.constraints.length; c++)
-                    _activeConstraints.Add((uint)(entity.constraints.start + c));
+                {
+                    uint index = (uint)(entity.constraints.start + c);
+                    _activeConstraints.Add(index);
+                    if (entity.rest.constraints[c].collideSegment)
+                    {
+                        _activeConstraints[_activeConstraints.Count - 1] = _activeConstraints[_segmentCount];
+                        _activeConstraints[_segmentCount++] = index;
+                    }
+                }
                 if (entity.members.length > 0)
                     for (int g = 0; g < entity.rigidGroups.length; g++)
                         _activeGroups.Add((uint)(entity.rigidGroups.start + g));
@@ -738,19 +752,33 @@ namespace Yu5h1Lib
             _shader.SetInt("_SleepingParticleCount", _sleepingParticles.Count);
             _shader.SetInt("_ActiveParticleCount", _activeParticles.Count);
             _shader.SetInt("_ActiveConstraintCount", _activeConstraints.Count);
+            _shader.SetInt("_SegmentCount", _segmentCount);
             _shader.SetInt("_ActiveGroupCount", _activeGroups.Count);
         }
 
-        void UploadColliders(IReadOnlyList<ParticleColliderState> colliders)
+        /// <summary>
+        ///   Pack sampled poses in substep order for one upload. A stationary scene shares one row.
+        ///   Compute both ends in the current simulation frame, including on origin changes.
+        /// </summary>
+        void UploadColliders(IReadOnlyList<ParticleColliderState> colliders, int substeps)
         {
             int count = colliders?.Count ?? 0;
-            if (_colliderData.Length != count)
-                _colliderData = new GpuCollider[count];
+            int rows = 1;
+            if (substeps > 1)
+                for (int i = 0; i < count; i++)
+                    if (colliders[i].moving)
+                    {
+                        rows = substeps;
+                        break;
+                    }
+            int size = checked(count * rows);
+            if (_colliderData.Length < size)
+                _colliderData = new GpuCollider[Mathf.NextPowerOfTwo(size)];
             for (int k = 0; k < count; k++)
             {
                 ParticleColliderState c = colliders[k];
                 Vector3 center = c.center - _origin;
-                _colliderData[k] = new GpuCollider
+                var pose = new GpuCollider
                 {
                     shape = (uint)c.shape,
                     mask = c.mask,
@@ -764,15 +792,46 @@ namespace Yu5h1Lib
                     linearVelocity = c.linearVelocity,
                     angularVelocity = c.angularVelocity
                 };
+                _colliderData[(rows - 1) * count + k] = pose;
+                if (rows == 1)
+                    continue;
+                bool turning = c.moving && !c.rotation.Equals(c.previousRotation);
+                Quaternion inverse = turning ? Quaternion.Inverse(c.rotation) : Quaternion.identity;
+                Vector3 start = c.previousCenter - _origin;
+                for (int row = 0; row < rows - 1; row++)
+                {
+                    float t = (row + 1f) / rows;
+                    if (c.moving)
+                    {
+                        Vector3 position = Vector3.Lerp(start, center, t);
+                        pose.center = new Vector4(position.x, position.y, position.z, c.radius);
+                        Quaternion delta = turning
+                            ? Quaternion.Slerp(c.previousRotation, c.rotation, t) * inverse
+                            : Quaternion.identity;
+                        if (c.shape == ParticleColliderShape.Capsule)
+                        {
+                            pose.pointA = position + delta * (c.pointA - c.center);
+                            pose.pointB = position + delta * (c.pointB - c.center);
+                        }
+                        else if (turning && c.shape == ParticleColliderShape.Box)
+                        {
+                            pose.axisX = delta * c.axisX;
+                            pose.axisY = delta * c.axisY;
+                            pose.axisZ = delta * c.axisZ;
+                        }
+                    }
+                    _colliderData[row * count + k] = pose;
+                }
             }
-            if (count > _colliders.count)
+            if (size > _colliders.count)
             {
-                Replace(ref _colliders, count, Marshal.SizeOf<GpuCollider>());
+                Replace(ref _colliders, _colliderData.Length, Marshal.SizeOf<GpuCollider>());
                 BindAll();
             }
-            if (count > 0)
-                _colliders.SetData(_colliderData);
+            if (size > 0)
+                _colliders.SetData(_colliderData, 0, 0, size);
             _shader.SetInt("_ColliderCount", count);
+            _shader.SetInt("_ColliderPoseCount", rows);
         }
 
         void UploadMedia(IReadOnlyList<ParticleMedium> media)

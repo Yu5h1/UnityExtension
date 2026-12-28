@@ -38,10 +38,11 @@ namespace Yu5h1Lib.Tests
         {
             public float fixedDeltaTime, damping, sor, contactWeight, frictionStatic, frictionKinetic, maxDepenetrationSpeed, groundY;
             public int substeps;
+            public bool interpolateColliders;
             public float[] gravity;
         }
         [Serializable] sealed class ParticleDefinition { public float[] position, velocity; public float invMass, radius; public int group; public uint category; }
-        [Serializable] sealed class ConstraintDefinition { public int a, b; public float restLength, compliance, damping, breakForce; }
+        [Serializable] sealed class ConstraintDefinition { public int a, b; public float restLength, compliance, damping, breakForce; public bool collideSegment; }
         [Serializable] sealed class ColliderDefinition
         {
             public string type;
@@ -135,6 +136,7 @@ namespace Yu5h1Lib.Tests
         static void ApplySettings(ParticleSolverSettings settings, WorldDefinition world)
         {
             settings.substeps = world.substeps;
+            settings.interpolateColliders = world.interpolateColliders;
             settings.gravity = V(world.gravity);
             settings.damping = world.damping;
             settings.sor = world.sor;
@@ -190,7 +192,8 @@ namespace Yu5h1Lib.Tests
                     restLength = c.restLength,
                     compliance = c.compliance,
                     damping = c.damping,
-                    breakForce = c.breakForce
+                    breakForce = c.breakForce,
+                    collideSegment = c.collideSegment
                 });
             foreach (RigidDefinition g in definition.rigidGroups ?? Array.Empty<RigidDefinition>())
                 request.rigidGroups.Add(g.particles);

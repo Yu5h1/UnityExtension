@@ -97,7 +97,7 @@ namespace Yu5h1Lib
         public void SetGroupMode(ParticleGroupMode mode) => _world.SetGroupMode(this, mode);
 
         /// <summary>
-        ///   Replaces the rest length, compliance, damping and break force of every constraint from
+        ///   Replaces rest length, compliance, damping, break force and segment collision from
         ///   the next step on, keeping positions, velocities and broken constraints (ParticleWorld
         ///   WORLD-16). <paramref name="constraints"/> must list the entity's constraints in order
         ///   with the same particle pairs; a NaN rest length keeps the current one. Returns false

@@ -38,6 +38,8 @@ namespace Yu5h1Lib
         public float compliance;
         public float damping;
         public float breakForce;
+        /// <summary>Give this link a solid span against registered shapes, using the smaller endpoint radius.</summary>
+        public bool collideSegment;
     }
 
     /// <summary>

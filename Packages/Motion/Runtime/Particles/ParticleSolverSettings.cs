@@ -5,13 +5,15 @@ namespace Yu5h1Lib
 {
     /// <summary>
     ///   World-wide numerical settings of the particle solver, with the defaults and ranges of
-    ///   ParticleSolver 1.2.0 (Packages/Motion/Documentation/ParticlePhysics/ParticleSolver.md).
+    ///   ParticleSolver 1.4.0 (Packages/Motion/Documentation/ParticlePhysics/ParticleSolver.md).
     /// </summary>
     [Serializable]
     public sealed class ParticleSolverSettings
     {
         [Min(1)]
         public int substeps = 30;
+        [Tooltip("Sample moving colliders at the end of each substep. Call MarkTeleported when repositioning a pooled collider.")]
+        public bool interpolateColliders;
         public Vector3 gravity = new Vector3(0f, -9.81f, 0f);
         [Min(0f)]
         public float damping = 0f;

@@ -53,6 +53,15 @@ namespace Yu5h1Lib
         [Min(0f)]
         [SerializeField]
         float _jointDamping = 0.15f;
+        [Tooltip("Collide structural joints with registered shapes. Bends and rigid groups never create collision segments.")]
+        [SerializeField]
+        bool _collideJointSegments;
+
+        public bool CollideJointSegments
+        {
+            get => _collideJointSegments;
+            set => _collideJointSegments = value;
+        }
 
         public float BodyMass
         {
@@ -209,13 +218,14 @@ namespace Yu5h1Lib
         }
 
         void Joint(ParticleEntityRequest request, int a, int b) =>
-            request.constraints.Add(Spec(a, b, _jointCompliance));
+            request.constraints.Add(Spec(a, b, _jointCompliance, _collideJointSegments));
 
         void Bend(ParticleEntityRequest request, int a, int b) =>
             request.constraints.Add(Spec(a, b, _bendCompliance));
 
-        DistanceConstraintSpec Spec(int a, int b, float compliance) => new DistanceConstraintSpec
+        DistanceConstraintSpec Spec(int a, int b, float compliance, bool collideSegment = false) => new DistanceConstraintSpec
         {
+            collideSegment = collideSegment,
             a = a,
             b = b,
             restLength = float.NaN,

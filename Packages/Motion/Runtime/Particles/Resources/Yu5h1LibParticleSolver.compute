@@ -25,6 +25,7 @@
 #pragma kernel PushSleepingByShapes
 #pragma kernel RebaseParticles
 #pragma kernel RebaseRigidGroups
+#pragma kernel CollideSegments
 
 #define THREADS 64
 #define FIXED_SCALE 100000.0
@@ -67,6 +68,8 @@ struct Collider
     float4 angularVelocity;
 };
 
+#include "Packages/com.yu5h1.motion/Runtime/Particles/Shaders/ParticleSegmentContact.hlsl"
+
 RWStructuredBuffer<int> _Accumulated;
 RWStructuredBuffer<int> _AccumulatedCount;
 StructuredBuffer<uint> _ActiveConstraints;
@@ -83,9 +86,11 @@ RWStructuredBuffer<int4> _ParticleCell;
 StructuredBuffer<Constraint> _ConstraintStaging;
 
 uint _ActiveConstraintCount;
+uint _SegmentCount;
 uint _ActiveGroupCount;
 uint _SleepingParticleCount;
 uint _ColliderCount;
+uint _ColliderPoseCount;
 uint _CellCount;
 float _CellSize;
 float _Damping;
@@ -294,11 +299,63 @@ void ApplyAccumulated(uint3 id : SV_DispatchThreadID)
         return;
     uint i = _ActiveParticles[id.x];
     float4 position = _Position[i];
-    int count = _AccumulatedCount[i];
-    if (position.w == 0.0 || count == 0)
+    if (position.w == 0.0)
         return;
-    float3 sum = float3(_Accumulated[i * 3 + 0], _Accumulated[i * 3 + 1], _Accumulated[i * 3 + 2]) / FIXED_SCALE;
-    _Position[i] = float4(position.xyz + _Sor * sum * COUNT_SCALE / count, position.w);
+    int count = _AccumulatedCount[i];
+    if (count > 0)
+    {
+        float3 sum = float3(_Accumulated[i * 3 + 0], _Accumulated[i * 3 + 1], _Accumulated[i * 3 + 2]) / FIXED_SCALE;
+        _Position[i] = float4(position.xyz + _Sor * sum * COUNT_SCALE / count, position.w);
+        if (_SegmentCount > 0u && _ColliderCount > 0u)
+        {
+            _Accumulated[i * 3 + 0] = 0;
+            _Accumulated[i * 3 + 1] = 0;
+            _Accumulated[i * 3 + 2] = 0;
+            _AccumulatedCount[i] = 0;
+        }
+    }
+}
+
+uint ColliderRow()
+{
+    return _ColliderPoseCount > 1u ? _SubstepIndex * _ColliderCount : 0u;
+}
+
+// Use the solid prefix of the active constraint list. Shared endpoints are applied only
+// after all links have read the same positions, using the cleared distance accumulators.
+[numthreads(THREADS, 1, 1)]
+void CollideSegments(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _SegmentCount)
+        return;
+    Constraint link = _Constraints[_ActiveConstraints[id.x]];
+    if (link.broken != 0u)
+        return;
+    float4 a = _Position[link.a];
+    float4 b = _Position[link.b];
+    if (a.w + b.w <= 0.0)
+        return;
+    ParticleMeta ma = _Meta[link.a];
+    ParticleMeta mb = _Meta[link.b];
+    float radius = min(ma.radius, mb.radius);
+    float3 startA = a.xyz, startB = b.xyz;
+    uint offset = ColliderRow();
+    for (uint k = 0u; k < _ColliderCount; k++)
+    {
+        Collider shape = _Colliders[offset + k];
+        if ((ma.category & mb.category & shape.mask) == 0u)
+            continue;
+        float3 da, db;
+        if (SegmentContact(a, b, _Previous[link.a].xyz, _Previous[link.b].xyz, radius, shape, da, db))
+        {
+            a.xyz += da;
+            b.xyz += db;
+        }
+    }
+    if (a.w > 0.0 && any(a.xyz != startA))
+        Accumulate((uint)link.a, a.xyz - startA, 1.0);
+    if (b.w > 0.0 && any(b.xyz != startB))
+        Accumulate((uint)link.b, b.xyz - startB, 1.0);
 }
 
 void PushOut(inout float3 x, inout float3 previous, float3 closest, float3 n, float penetration, float radius, float3 surfaceVelocity)
@@ -396,6 +453,19 @@ void CollideShapes(uint3 id : SV_DispatchThreadID)
     float3 x = position.xyz;
     float3 previous = _Previous[i].xyz;
 
+    if (_SegmentCount > 0u && _ColliderCount > 0u && _AccumulatedCount[i] > 0)
+    {
+        float3 sum = float3(_Accumulated[i * 3 + 0], _Accumulated[i * 3 + 1], _Accumulated[i * 3 + 2]);
+        float3 correction = sum * (COUNT_SCALE / FIXED_SCALE) / _AccumulatedCount[i];
+        float depth = length(correction);
+        if (depth > 1e-8)
+        {
+            float3 normal = correction / depth;
+            x += correction;
+            previous += normal * min(depth, dot(x - previous, normal));
+        }
+    }
+
     float floorY = _GroundY + radius;
     if ((meta.category & _GroundMask) != 0u && x.y < floorY)
     {
@@ -410,9 +480,10 @@ void CollideShapes(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    uint offset = ColliderRow();
     for (uint k = 0u; k < _ColliderCount; k++)
     {
-        Collider c = _Colliders[k];
+        Collider c = _Colliders[offset + k];
         if ((meta.category & c.mask) == 0u)
             continue;
         float3 closest;
@@ -591,7 +662,7 @@ void PushSleepingByShapes(uint3 id : SV_DispatchThreadID)
         return;
     ParticleMeta meta = _Meta[i];
     float deepest = 0.0;
-    for (uint k = 0u; k < _ColliderCount; k++)
+    for (uint k = 0u; k < _ColliderCount * _ColliderPoseCount; k++)
     {
         Collider c = _Colliders[k];
         if ((meta.category & c.mask) == 0u)

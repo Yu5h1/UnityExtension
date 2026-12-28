@@ -29,6 +29,11 @@ namespace Yu5h1Lib
         public Vector3 linearVelocity;
         public Vector3 angularVelocity;
 
+        internal Vector3 previousCenter;
+        internal Quaternion previousRotation;
+        internal Quaternion rotation;
+        internal bool moving;
+
         /// <summary>
         ///   Surface velocity of the collider at a world-space point: linear velocity plus the
         ///   rotational part about the collider's center.

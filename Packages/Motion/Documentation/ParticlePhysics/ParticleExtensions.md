@@ -1,6 +1,6 @@
 # ParticleExtensions：粒子擴充行為
 
-> 規格版本 1.4.0 · 2026-12-27 · 第 4 階段與模擬原點對齊：EXT-01～EXT-14 與錨定編寫工具都已在 Motion package 實作，並支援世界模擬原點與平移（ParticleWorld 1.4.0 WORLD-17）
+> 規格版本 1.5.0 · 2026-12-28 · 第 4 階段與模擬原點對齊：EXT-01～EXT-14 與錨定編寫工具都已在 Motion package 實作，並支援世界模擬原點與平移（ParticleWorld 1.4.0 WORLD-17）
 >
 > 1.4.0 配合世界模擬原點（ParticleWorld 1.4.0 WORLD-17）：共用資料 include 公開 `_SimulationOrigin`；繪製存取的 `RigidGroupPoint` 與 `RigidGroupMatrix`（EXT-08）自動加回 `_SimulationOrigin` 以輸出世界座標；運動學固定（EXT-05～07）、發射器生成區、邊界 volume 與游動目標（EXT-11～14）對外保持世界座標，上傳至 GPU 時減去當步模擬原點，原點平移時不產生假速度或誤喚醒睡眠者。
 >
@@ -135,6 +135,8 @@ ParticleWorld
 - **驗證**：PEXT-CHECK-10。
 
 ### 身體佈局（EXT-10）
+
+`ParticleBodyInteraction.CollideJointSegments` 預設關閉。開啟時，建立身體只會把結構 Joint 標為實體連接段（ParticleSolver SOLVER-19）。Bend、剛體群內部關係與網格邊不會自動產生碰撞段。一般碎片可只啟用世界的 `interpolateColliders`，對細長或未完全斷開的結構才指定有實體意義的段。取樣密度仍需依尺寸和形狀驗證。
 
 - **規則**：
   - 佈局與 Unified-Solver 的 topology 一一對應，粒子的本地位置與連結照它的 `SolverParticleEmitter.BuildLocalShape` 與生成時建立的約束（半尺寸 h = 基本尺寸 × 身體縮放 × 0.5，再乘生成旋轉）：

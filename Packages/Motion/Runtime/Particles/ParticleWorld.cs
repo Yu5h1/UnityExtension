@@ -85,6 +85,7 @@ namespace Yu5h1Lib
             new List<ParticleCollider>()
         };
         readonly List<ParticleColliderState> _colliderStates = new List<ParticleColliderState>();
+        bool _collidersPaused;
         readonly List<ParticleMedium> _media = new List<ParticleMedium>();
         readonly List<ParticleMedium> _stepMedia = new List<ParticleMedium>();
         readonly List<ParticleVolume> _volumes = new List<ParticleVolume>();
@@ -310,6 +311,7 @@ namespace Yu5h1Lib
         {
             if (!s_active.Remove(this))
                 return;
+            _collidersPaused = true;
             Log("disabled; paused with state kept");
             ActiveWorldsChanged?.Invoke();
         }
@@ -731,14 +733,16 @@ namespace Yu5h1Lib
                 }
             if (error != null)
                 return false;
+            bool selectionChanged = false;
             for (int i = 0; i < current.Count; i++)
             {
                 DistanceConstraintSpec spec = constraints[i];
+                selectionChanged |= current[i].collideSegment != spec.collideSegment;
                 if (float.IsNaN(spec.restLength))
                     spec.restLength = current[i].restLength;
                 current[i] = spec;
             }
-            Enqueue(ParticleWorldChangeKind.SetConstraints, entity.Id, record);
+            Enqueue(ParticleWorldChangeKind.SetConstraints, entity.Id, record).segmentSelectionChanged = selectionChanged;
             return true;
         }
 
@@ -856,7 +860,12 @@ namespace Yu5h1Lib
             foreach (List<ParticleCollider> list in _colliders)
                 foreach (ParticleCollider collider in list)
                     if (collider != null)
+                    {
+                        if (_collidersPaused && _settings.interpolateColliders)
+                            collider.MarkTeleported();
                         _colliderStates.Add(collider.Capture(deltaTime));
+                    }
+            _collidersPaused = false;
         }
 
         bool TryReserve(
