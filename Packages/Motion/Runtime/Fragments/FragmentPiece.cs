@@ -1,0 +1,188 @@
+// Pose, visibility, material overrides and motion are private to one reusable piece.
+using UnityEngine;
+
+namespace Yu5h1Lib
+{
+    /// <summary>Restores an authored piece while the whole group is still inactive.</summary>
+    internal sealed class FragmentPiece
+    {
+        private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private readonly Transform transform;
+        private readonly Vector3 position, scale;
+        private readonly Quaternion rotation;
+        private readonly int layer, order;
+        private readonly Renderer renderer;
+        private readonly SpriteRenderer sprite;
+        private readonly Sprite image;
+        private readonly MeshFilter filter;
+        private readonly Mesh mesh;
+        private readonly Material[] materials;
+        private readonly int[] colorIds;
+        private readonly Color[] colors;
+        private readonly System.Collections.Generic.List<Material> current;
+        private readonly MaterialPropertyBlock block;
+        private readonly IFragmentMotion motion;
+        private readonly FragmentMotion mode;
+        private readonly Component body;
+        private readonly FragmentContact[] contacts;
+        private Color tint;
+        private float opacity;
+        private Vector3 velocity, spin;
+
+        internal bool Intact
+        {
+            get
+            {
+                if (!transform || !renderer || (mode != FragmentMotion.Procedural && !body)) return false;
+                if (sprite ? !image : !filter || !mesh) return false;
+                foreach (var contact in contacts)
+                    if (!contact.Collider) return false;
+                return true;
+            }
+        }
+
+        internal FragmentPiece(Transform piece, FragmentMotion mode)
+        {
+            this.mode = mode;
+            transform = piece;
+            position = piece.localPosition;
+            rotation = piece.localRotation;
+            scale = piece.localScale;
+            layer = piece.gameObject.layer;
+            renderer = piece.GetComponent<Renderer>();
+            order = renderer.sortingOrder;
+            sprite = renderer as SpriteRenderer;
+            materials = renderer.sharedMaterials;
+            current = new System.Collections.Generic.List<Material>(materials.Length);
+            if (sprite)
+            {
+                image = sprite.sprite;
+                colors = new[] { sprite.color };
+            }
+            else
+            {
+                filter = piece.GetComponent<MeshFilter>();
+                mesh = filter.sharedMesh;
+                block = new MaterialPropertyBlock();
+                colors = new Color[materials.Length];
+                colorIds = new int[materials.Length];
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    var material = materials[i];
+                    colorIds[i] = material && material.HasProperty(BaseColor) ? BaseColor : ColorId;
+                    colors[i] = material && material.HasProperty(colorIds[i]) ? material.GetColor(colorIds[i]) : Color.white;
+                }
+            }
+            if (mode == FragmentMotion.Physics3D) body = piece.GetComponent<Rigidbody>();
+            if (mode == FragmentMotion.Physics2D) body = piece.GetComponent<Rigidbody2D>();
+            contacts = FragmentContact.Capture(piece);
+            motion = mode == FragmentMotion.Procedural ? new FragmentArc(piece) :
+                FragmentData.CreateMotion(mode, piece.gameObject);
+            motion.Stop();
+        }
+
+        internal void Stage(FragmentSourceSnapshot snapshot, FragmentEffect effect, FragmentHit hit, int index)
+        {
+            transform.SetLocalPositionAndRotation(position, rotation);
+            transform.localScale = scale;
+            transform.gameObject.layer = layer;
+            transform.gameObject.SetActive(true);
+            renderer.enabled = true;
+            renderer.sortingLayerID = snapshot.SortingLayerID;
+            renderer.sortingOrder = snapshot.SortingOrder + order;
+            if (sprite)
+            {
+                if (sprite.sprite != image) sprite.sprite = image;
+            }
+            else if (filter.sharedMesh != mesh) filter.sharedMesh = mesh;
+            renderer.GetSharedMaterials(current);
+            bool changed = current.Count != materials.Length;
+            for (int i = 0; !changed && i < materials.Length; i++) changed = current[i] != materials[i];
+            if (changed) renderer.sharedMaterials = materials;
+            foreach (var contact in contacts) contact.Restore(mode != FragmentMotion.Procedural);
+            tint = snapshot.Color;
+            ApplyOpacity(1f);
+            FragmentLaunch.Calculate(hit, transform.position, effect.Seed, index, effect.Speed, effect.Spin,
+                effect.Direction, out velocity, out spin);
+            if (!float.IsFinite(velocity.sqrMagnitude + spin.sqrMagnitude))
+                throw new System.ArgumentException("The hit produces non-finite velocities.");
+        }
+
+        internal void Begin() => motion.Begin(velocity, spin);
+
+        internal void Tick(float elapsed, float alpha)
+        {
+            motion.Step(elapsed);
+            if (alpha != opacity) ApplyOpacity(alpha);
+        }
+
+        private void ApplyOpacity(float alpha)
+        {
+            opacity = alpha;
+            Color source = tint;
+            source.a *= alpha;
+            if (sprite) sprite.color = source * colors[0];
+            else for (int i = 0; i < colors.Length; i++)
+            {
+                block.Clear();
+                block.SetColor(colorIds[i], source * colors[i]);
+                if (colors.Length == 1) renderer.SetPropertyBlock(block);
+                else renderer.SetPropertyBlock(block, i);
+            }
+        }
+
+        internal void Stop()
+        {
+            motion.Stop();
+            if (sprite) sprite.color = colors[0];
+            renderer.SetPropertyBlock(null);
+            if (materials.Length > 1)
+            {
+                renderer.GetSharedMaterials(current);
+                for (int i = 0; i < current.Count; i++) renderer.SetPropertyBlock(null, i);
+            }
+        }
+    }
+
+    /// <summary>Absolute-time visual trajectory with no live collision proxies.</summary>
+    internal sealed class FragmentArc : IFragmentMotion
+    {
+        private readonly Transform piece;
+        private readonly bool planar;
+        private Vector3 position, velocity, spin, gravity;
+        private Quaternion rotation;
+
+        internal FragmentArc(Transform piece)
+        {
+            this.piece = piece;
+            if (piece.TryGetComponent<Rigidbody>(out var body))
+            {
+                body.collisionDetectionMode = CollisionDetectionMode.Discrete;
+                body.isKinematic = true;
+                body.detectCollisions = false;
+            }
+            if (piece.TryGetComponent<Rigidbody2D>(out var body2D))
+            {
+                planar = true;
+                body2D.simulated = false;
+            }
+        }
+
+        public void Begin(Vector3 velocity, Vector3 angularVelocity)
+        {
+            piece.GetPositionAndRotation(out position, out rotation);
+            this.velocity = planar ? new Vector3(velocity.x, velocity.y, 0f) : velocity;
+            spin = planar ? Vector3.forward * angularVelocity.z : angularVelocity;
+            gravity = planar ? (Vector3)Physics2D.gravity : Physics.gravity;
+        }
+
+        public void Step(float elapsed)
+        {
+            var delta = Quaternion.AngleAxis(spin.magnitude * Mathf.Rad2Deg * elapsed, spin);
+            piece.SetPositionAndRotation(position + (velocity + 0.5f * elapsed * gravity) * elapsed, delta * rotation);
+        }
+
+        public void Stop() { }
+    }
+}

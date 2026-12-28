@@ -1,0 +1,48 @@
+# FragmentEffect Checklist
+
+Current round: `Packages/Motion/Documentation/Fragments.md#碎片表演`.
+Needs: unity-editor
+
+Unity 6000.6.0f1。測試專案透過 manifest 的 testables 啟用 com.yu5h1.motion 和 com.yu5h1.common。使用既有 Core DLL。KFC 的 A005 比較由 KFC 驗收清單另記。
+
+- [x] **1. 適配與預切資料**
+  Outcome: SpriteRenderer 和 MeshRenderer 透過同一來源欄位交付可重用的資料。
+  Checks:
+    - [x] **來源解析與重新載入**
+      - Action: 執行 FragmentAuthoringTests 和 FragmentDataTests，檢查元件、包裝、零個或多個候選、批次套用及復原，儲存並重新匯入 Sprite Prefab。
+      - Expect: 只自動套用單一有效候選，保留手動綁定，第二次不重寫，重開仍指到同一來源。
+    - [x] **資產持久化**
+      - Action: 用不同內嵌網格和材質烘焙，再重排、刪減、重建和清除，另測輸入過期與不屬於配方的資產。
+      - Expect: 相同輸入重跑保持原版本，引用不因重排改指別片，僅清除配方擁有的輸出。
+      - Observed: 初版以序號更新子資產，重排時有改寫外部引用的風險。
+      - Resolved: 改用來源識別或內容指紋，保留舊子資產直到清除。重排與刪減測試通過。
+    - [x] **原有註冊與選用依賴**
+      - Action: 比較 Slider、InputField、Dropdown、Text 及三種 TMP 的前後解析。執行 LightAddonTests 和 PreferencesHostTests。移除 2D 套件後執行木箱與缺件測試。
+      - Expect: 原有 Adapter 不變，偏好設定和光暈測試綠燈。沒有 2D 時可用木箱，Sprite 失敗時回報缺少 Adapter。
+
+- [x] **2. 播放與回收**
+  Outcome: 池化整組保有獨立的運動與事件生命週期。
+  Checks:
+    - [x] **重借與中斷**
+      - Action: 執行 FragmentPlaybackTests，包含 100 次借還、停用來源、超量、暫停、卸載、切換包裝來源、破壞剛體及網格。
+      - Expect: 舊識別不影響新一輪，停用後仍完成，取消與卸載不發完成事件。還原網格和碰撞狀態，缺件組不得重用。
+    - [x] **IL2CPP**
+      - Action: 在只有必要套件及 2D 的專案建置 Windows x64 IL2CPP Player，在實際 Player 解析兩種來源並播放和回收。
+      - Expect: 能用反射取得 MeshFragmentAdapter、SpriteFragmentAdapter，通過 3D、程序動畫與 2D 播放。
+
+- [x] **3. 可重播木箱**
+  Outcome: 14 塊預切板可受擊、落地、再推動及重設。
+  Checks:
+    - [x] **實體與動畫**
+      - Action: 執行 FragmentCrateTests，比對初始網格和碰撞代理，模擬 3D 接觸、推動和重播，另檢查產生場景的相機畫面。
+      - Expect: 低傷害不擊破，單次擊破不重複扣血，板片分離並多軸轉動，落地後可再推動。切換程序動畫不改分片資料與版本。
+      - Observed: 首輪畫面顯示完整態的背板遮住正面，板片著地後仍靠在一起。
+      - Resolved: 實體使用不透明材質，程序動畫退場才切換。向外施力後，至少一半木板配對在 0.24 秒時距離增加 0.35 公尺，落地後增加 0.5 公尺。重設與初始截圖完全相同。
+
+- [ ] **4. 試玩手感**
+  Outcome: 使用者確認木板飛散與退場表演符合需求。
+  Checks:
+    - [ ] **比較兩種運動** `[manual]`
+      - Action: 在 `KFC` 儲存場景 → `Tools → Yu5h1Lib → Fragments → Create Crate Sample` → Play → Tap 4 → Hit 40 → Push → Reset → Replay Arc → Replay 3D。
+      - Expect: 確認木板的散開幅度、旋轉、落地和退場節奏符合預期。
+      - Reason: 使用者指定親自驗收表演手感與美術取捨。

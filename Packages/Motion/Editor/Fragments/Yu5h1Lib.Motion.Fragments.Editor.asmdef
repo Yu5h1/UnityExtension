@@ -1,0 +1,11 @@
+{
+  "name": "Yu5h1Lib.Motion.Fragments.Editor",
+  "rootNamespace": "Yu5h1Lib.EditorExtension",
+  "references": [
+    "Yu5h1Lib.Motion.Fragments",
+    "Yu5h1Lib.Common",
+    "Yu5h1Lib.Common.Editor"
+  ],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": true
+}

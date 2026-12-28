@@ -1,0 +1,39 @@
+# 碎片表演
+
+在 Unity 6000.6 中，由 `FragmentEffect` 接收命中、借出整組並發送事件。物件能否被破壞、何時隱藏與重生，仍由遊戲決定。首版使用預切分片，沒有執行期切割。
+
+## 試玩木箱
+
+1. 儲存目前場景 → **Tools → Yu5h1Lib → Fragments → Create Crate Sample**。工具在 Assets 建立新的範例資料夾並開啟場景。
+2. 選擇 **Cedar crate** → **Preview → Assembled** → 點擊木箱左上角 → **Play** → **Restore**。預覽只在獨立副本上計算初速、自旋及重力。
+3. 進入 Unity Play Mode → **Tap 4**。傷害低於 8，木箱仍有 40 HP。
+4. **Hit 40** → 等 14 塊木板落地 → **Push** → **Reset**。木板受第二次推力，重設後回收，完整木箱恢復。
+5. **Replay Arc** → **Replay 3D**。兩次使用同一份網格。程序動畫無碰撞並自動退場，3D 剛體可持續互動至重設。
+
+## 製作預切組
+
+1. 在完整外觀上加入 **Fragment Effect**。拖入帶有 MeshFilter 的 MeshRenderer，或裝好 2D 套件後拖入 SpriteRenderer。若拖入整個物件，只有唯一有效候選會自動填入。
+2. 多物件可選取後執行 **Tools → Yu5h1Lib → Fragments → Bind Selected Sources** → 檢查清單 → 套用。已指定的引用保持原樣，可用 Undo 還原。
+3. 將預切 Prefab 拖入 **Pieces Root**。根節點作為來源的局部座標原點，每個直接子物件代表一片。保留各片局部姿勢，避免巢狀分片。圖形可用 MeshRenderer 加 MeshFilter 或 SpriteRenderer，指定有效材質。
+4. 需要接觸時，每片使用同一種動態剛體和相對應的實心碰撞體。3D 用基本形狀或凸 MeshCollider，先把負尺度、不等比縮放及剪切烘進幾何。2D 來源可搭配網格外觀和 Rigidbody2D。只需程序動畫時可省略剛體。需要透明退場時使用支援透明度的材質。
+5. **Bake…** → 在 Assets 內選擇輸出位置 → **Check**。保留原始預切組，播放使用產出的 FragmentData 與 Prefab。輸入變更後用 **Rebuild…**。支援多個來源共用同一份資料，來源圖形、Sprite 繪製模式及非 Simple 尺寸須相符。
+6. 選擇 **Motion** → 設定方向、速度、自旋與種子 → 設定 **Lifetime** 及 **Pool**。切換到相容運動無須重新烘焙。若要清除，先用 **Clear…** 檢視受影響的引用，確認不再使用生成資料後才繼續。清除會移除生成的 Prefab 及所屬子資產，保留資料容器與手工分片。
+
+## 接入遊戲
+
+由持有者保留本次 `FragmentPlayback`。下例的 `effect` 是目標上已配置的元件，`target` 是擊破時要停用的完整物件。
+
+```csharp
+var hit = new FragmentHit(point, normal, strength);
+if (effect.TryPlay(hit, out var playback, () => target.SetActive(false)))
+    current = playback;
+else
+    Debug.LogWarning(effect.LastError, target);
+```
+
+- 掛上事件後呼叫 `Prepare()` 或讓元件在 Start 預熱。`OnPrepared` 每次成功綁定通知一次。停用或 `Release()` 會解除綁定，已飛出的整組繼續播放。
+- `TryPlay` 先檢查、借用與取樣，再同步執行呼叫端的動作。這個動作應一次完成，不可丟出例外或卸載場景。啟動後 `OnPlay` 傳出識別。一般 UnityEvent 可直接接 `Play()`，隱藏目標時仍須自行安排遊戲邏輯。
+- 速度用 m/s，Inspector 自旋用度/秒，`FragmentHit.angularVelocity` 用弧度/秒。`strength` 是額外飛散量的倍率。初速會加上來源線速度與繞 `center` 的點速度。2D 只採用平面速度及 Z 軸自旋。
+- `Duration` 含最後 `Fade` 秒，曲線由 0 到 1 表示透明度增加。世界表演跟隨遊戲時間。自然結束先通知 `OnComplete`，清理後再通知 `OnRecycled`。勾選 `Hold` 時由場地重設呼叫 `current.Cancel()`。取消和卸載只通知回收，過期識別再次取消無效。
+- 同一場景按資料、版本和運動分池。共用時建議使用一致的池設定。預熱不得超過保留量或同時使用上限。共用池採用要求過的最大保留量。每次借用以呼叫者的 Capacity 檢查該池活動組數，以 Body Budget 檢查場景活動剛體總數。滿載會拒絕整次破壞，原物件由呼叫端保留。每個元件同時只播一組。
+- 請把借出的 Root 視為暫用。可對剛體施力，避免改寫階層、共享網格或材質。更新接線前先確認失敗時不會停用來源。Skin、UI 和 GPU 碎片未接入此版本。

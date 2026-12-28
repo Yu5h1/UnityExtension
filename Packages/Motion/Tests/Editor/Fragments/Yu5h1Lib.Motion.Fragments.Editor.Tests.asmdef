@@ -1,0 +1,23 @@
+{
+  "name": "Yu5h1Lib.Motion.Fragments.Editor.Tests",
+  "references": [
+    "Yu5h1Lib.Motion.Fragments",
+    "Yu5h1Lib.Motion.Fragments.Editor",
+    "Yu5h1Lib.Common",
+    "Yu5h1Lib.Common.Editor",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner"
+  ],
+  "includePlatforms": ["Editor"],
+  "versionDefines": [
+    { "name": "com.yu5h1.2d", "expression": "0.0.0", "define": "FRAGMENT_TEST_SPRITES" }
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll",
+    "Yu5h1Lib.Runtime.dll",
+    "Yu5h1Lib.Editor.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": ["UNITY_INCLUDE_TESTS"]
+}

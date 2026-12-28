@@ -1,0 +1,265 @@
+// Exercises the actual generated scene. SessionState carries only its unique asset folder across domain reloads.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Yu5h1Lib.EditorExtension;
+
+namespace Yu5h1Lib.Tests
+{
+    public sealed class FragmentCrateTests
+    {
+        private const string FolderKey = "Yu5h1Lib.Tests.FragmentCrate.Folder";
+        private const string Prefix = "Assets/FragmentCrateTest_";
+
+        private sealed class GroundContact : MonoBehaviour
+        {
+            public int Contacts { get; private set; }
+
+            private void OnCollisionEnter(Collision hit)
+            {
+                if (hit.rigidbody)
+                    Contacts++;
+            }
+        }
+
+        private static string Build()
+        {
+            if (Application.isBatchMode && SceneManager.sceneCount == 1 &&
+                SceneManager.GetActiveScene().path.IsEmpty())
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            string folder = Prefix + Guid.NewGuid().ToString("N");
+            SessionState.SetString(FolderKey, folder);
+            return FragmentCrateSample.Create(folder);
+        }
+
+        [UnityTearDown]
+        public IEnumerator CleanUp()
+        {
+            if (EditorApplication.isPlaying)
+                yield return new ExitPlayMode();
+
+            string folder = SessionState.GetString(FolderKey, "");
+            SessionState.EraseString(FolderKey);
+            if (folder.StartsWith(Prefix, StringComparison.Ordinal) &&
+                Guid.TryParseExact(folder.Substring(Prefix.Length), "N", out _) &&
+                AssetDatabase.IsValidFolder(folder))
+                Assert.That(AssetDatabase.DeleteAsset(folder), Is.True);
+        }
+
+        private static FragmentEffect GetEffect(Scene scene) => scene.GetRootGameObjects()
+            .Select(go => go.GetComponent<FragmentEffect>()).Single(effect => effect);
+
+        [Test]
+        public void SavedSampleMatchesTheCutGeometryAndPreviewLeavesNoLiveCopies()
+        {
+            string previous = SceneManager.GetActiveScene().path;
+            string path = Build();
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(previous));
+            var scene = EditorSceneManager.OpenPreviewScene(path);
+            try
+            {
+                var effect = GetEffect(scene);
+                var data = effect.Data;
+                Assert.That(effect.Source, Is.SameAs(effect.GetComponent<MeshRenderer>()));
+                Assert.That(data.PieceCount, Is.GreaterThanOrEqualTo(4));
+                Assert.That(data.Supports(FragmentMotion.Physics3D), Is.True);
+                Assert.That(data.Supports(FragmentMotion.Procedural), Is.True);
+                Assert.That(data.Supports(FragmentMotion.Physics2D), Is.False);
+                Assert.That(FragmentBaker.IsStale(data, effect.Source, effect.PiecesRoot, out var reason), Is.False, reason);
+                CheckRecipeChanges(scene, effect);
+                var assembled = effect.GetComponent<MeshFilter>().sharedMesh;
+                var opaque = effect.GetComponent<MeshRenderer>().sharedMaterial;
+                var fade = effect.GetComponent<FragmentCrateDemo>().ArcMaterial;
+                Assert.That(opaque.renderQueue, Is.LessThan((int)RenderQueue.Transparent));
+                Assert.That(opaque.GetFloat("_ZWrite"), Is.EqualTo(1f));
+                Assert.That(fade.renderQueue, Is.EqualTo((int)RenderQueue.Transparent));
+                Assert.That(fade.mainTexture, Is.SameAs(opaque.mainTexture));
+                var sizes = new HashSet<Vector3>();
+                int vertex = 0;
+                var vertices = assembled.vertices;
+                foreach (Transform piece in data.Template.transform)
+                {
+                    Assert.That(piece.GetComponent<MeshRenderer>().sharedMaterial, Is.SameAs(opaque));
+                    var mesh = piece.GetComponent<MeshFilter>().sharedMesh;
+                    var collider = piece.GetComponent<BoxCollider>();
+                    Assert.That(Vector3.Distance(collider.size, mesh.bounds.size), Is.LessThan(0.0001f));
+                    Assert.That(Vector3.Distance(collider.center, mesh.bounds.center), Is.LessThan(0.0001f));
+                    sizes.Add(collider.size);
+                    foreach (var position in mesh.vertices)
+                        Assert.That(Vector3.Distance(piece.TransformPoint(position), vertices[vertex++]), Is.LessThan(0.0001f));
+                }
+                Assert.That(vertex, Is.EqualTo(assembled.vertexCount));
+                Assert.That(sizes.Count, Is.GreaterThanOrEqualTo(4));
+
+                int notifications = 0;
+                effect.OnPrepared.AddListener(() => notifications++);
+                effect.OnPlay.AddListener(_ => notifications++);
+                Transform copy;
+                using (var preview = new FragmentPreview(effect, effect.Seed))
+                {
+                    copy = preview.Root;
+                    Assert.That(copy.gameObject.scene, Is.Not.EqualTo(scene));
+                    Assert.That(copy.GetComponentsInChildren<Renderer>().Length, Is.EqualTo(data.PieceCount));
+                    Assert.That(copy.GetComponentsInChildren<Collider>(), Is.Empty);
+                    Assert.That(copy.GetComponentsInChildren<MonoBehaviour>(), Is.Empty);
+                    var panel = copy.GetChild(0);
+                    var initial = panel.position;
+                    preview.Play();
+                    preview.Sample(0.15f);
+                    Assert.That(Vector3.Distance(initial, panel.position), Is.GreaterThan(0.005f));
+                    preview.Sample(0f);
+                    Assert.That(Vector3.Distance(initial, panel.position), Is.LessThan(0.0001f));
+                }
+                Assert.That(!copy, Is.True);
+                Assert.That(effect.ActiveCount + effect.AvailableCount + notifications, Is.Zero);
+                Assert.That(effect.GetComponent<Renderer>().enabled && effect.GetComponent<Collider>().enabled, Is.True);
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        private static void CheckRecipeChanges(Scene scene, FragmentEffect effect)
+        {
+            Assert.That(FragmentEffect.CheckRecipe, Is.Not.Null);
+            Assert.That(FragmentEffect.CheckRecipe(effect), Is.Null);
+            var original = effect.PiecesRoot;
+            var modified = UnityEngine.Object.Instantiate(original);
+            try
+            {
+                SceneManager.MoveGameObjectToScene(modified, scene);
+                modified.transform.GetChild(0).localPosition += Vector3.up;
+                effect.PiecesRoot = modified;
+                Assert.That(FragmentEffect.CheckRecipe(effect), Is.Not.Empty);
+                Assert.DoesNotThrow(() => new FragmentRecipeCheck().OnProcessScene(scene, null));
+                Assert.Throws<BuildFailedException>(() => FragmentRecipeCheck.ValidateScene(scene));
+                effect.PiecesRoot = null;
+                Assert.That(FragmentEffect.CheckRecipe(effect), Is.Null);
+                Assert.DoesNotThrow(() => FragmentRecipeCheck.ValidateScene(scene));
+            }
+            finally
+            {
+                effect.PiecesRoot = original;
+                UnityEngine.Object.DestroyImmediate(modified);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ImpactLandsPushesResetsAndReplaysTheSameBoards()
+        {
+            Build();
+            yield return new EnterPlayMode();
+            yield return ExerciseCrate();
+            yield return new ExitPlayMode();
+        }
+
+        /// <summary>Translation and rotation of an intact crate cannot increase distances between board centres.</summary>
+        private static void AssertSpread(Rigidbody[] boards, Vector3[] initial, float minimumGain)
+        {
+            int pairs = 0, separated = 0;
+            for (int i = 0; i < boards.Length; i++)
+            for (int j = 0; j < i; j++)
+            {
+                float before = Vector3.Distance(initial[i], initial[j]);
+                float after = Vector3.Distance(boards[i].position, boards[j].position);
+                if (after - before >= minimumGain)
+                    separated++;
+                pairs++;
+            }
+            Assert.That(separated * 2, Is.GreaterThanOrEqualTo(pairs),
+                $"Only {separated}/{pairs} board pairs moved at least {minimumGain} m farther apart.");
+        }
+
+        private static IEnumerator ExerciseCrate()
+        {
+            string path = SessionState.GetString(FolderKey, "") + "/Fragment Crate.unity";
+            var scene = EditorSceneManager.LoadSceneInPlayMode(path,
+                new LoadSceneParameters(LoadSceneMode.Additive, LocalPhysicsMode.Physics3D));
+            yield return null;
+            Assert.That(scene.isLoaded, Is.True);
+            var physics = scene.GetPhysicsScene();
+            var effect = GetEffect(scene);
+            var crate = effect.GetComponent<FragmentCrateDemo>();
+            var intact = crate.GetComponent<Renderer>();
+            var shell = crate.GetComponent<Collider>();
+            var floor = scene.GetRootGameObjects().Single(go => go != crate.gameObject && go.TryGetComponent<Collider>(out _));
+            var landing = floor.AddComponent<GroundContact>();
+            var data = effect.Data;
+            int version = data.Version;
+            int damages = 0, breaks = 0, plays = 0;
+            crate.Damaged += _ => damages++;
+            crate.Broken += () => breaks++;
+            effect.OnPlay.AddListener(_ => plays++);
+
+            Assert.That(crate.Strike(0.1f), Is.False);
+            Assert.That(crate.Health, Is.EqualTo(FragmentCrateDemo.Integrity));
+            Assert.That(damages + breaks + plays, Is.Zero);
+            Assert.That(crate.Strike(), Is.True, effect.LastError);
+            Assert.That(crate.Strike(), Is.False);
+            Assert.That(damages, Is.EqualTo(1));
+            Assert.That(breaks, Is.EqualTo(1));
+            Assert.That(plays, Is.EqualTo(1));
+            Assert.That(crate.IsBroken && !intact.enabled && !shell.enabled, Is.True);
+            var first = crate.Playback;
+            var bodies = first.Root.GetComponentsInChildren<Rigidbody>();
+            Assert.That(bodies.Length, Is.EqualTo(data.PieceCount));
+            var initial = bodies.Select(body => body.position).ToArray();
+            var orientation = bodies.Select(body => body.rotation).ToArray();
+            Assert.That(bodies.All(body => body.detectCollisions && !body.isKinematic), Is.True);
+            for (int i = 0; i < 12; i++)
+                physics.Simulate(0.02f);
+            AssertSpread(bodies, initial, 0.35f);
+            Assert.That(bodies.Where((body, i) => Mathf.Abs(body.position.z - initial[i].z) > 0.01f).Any(), Is.True);
+            Assert.That(bodies.Where((body, i) =>
+            {
+                var rotation = body.rotation * Quaternion.Inverse(orientation[i]);
+                return Mathf.Abs(rotation.x) > 0.005f && Mathf.Abs(rotation.y) > 0.005f;
+            }).Any(), Is.True);
+            for (int i = 0; i < 108; i++)
+                physics.Simulate(0.02f);
+            AssertSpread(bodies, initial, 0.5f);
+            Assert.That(landing.Contacts, Is.GreaterThan(0), "No board touched the range.");
+            Assert.That(bodies.All(body => body.position.y > -0.05f), Is.True);
+            float height = bodies.Average(body => body.position.y);
+            Assert.That(crate.Push(), Is.EqualTo(data.PieceCount));
+            for (int i = 0; i < 8; i++)
+                physics.Simulate(0.02f);
+            Assert.That(bodies.Average(body => body.position.y), Is.GreaterThan(height + 0.05f));
+
+            crate.ResetCrate();
+            Assert.That(first.IsActive || crate.IsBroken, Is.False);
+            Assert.That(effect.ActiveCount, Is.Zero);
+            Assert.That(shell.enabled && intact.enabled, Is.True);
+            Assert.That(crate.Health, Is.EqualTo(FragmentCrateDemo.Integrity));
+            Assert.That(crate.Replay(FragmentMotion.Procedural), Is.True, effect.LastError);
+            Assert.That(crate.Push(), Is.Zero);
+            var arc = crate.Playback.Root.transform.GetChild(0);
+            var start = arc.position;
+            Assert.That(first.Cancel(), Is.False);
+            Assert.That(crate.Playback.IsActive, Is.True);
+            float until = Time.realtimeSinceStartup + 3f;
+            while (arc && Vector3.Distance(start, arc.position) < 0.001f && Time.realtimeSinceStartup < until)
+                yield return null;
+            Assert.That(Vector3.Distance(start, arc.position), Is.GreaterThanOrEqualTo(0.001f));
+            Assert.That(crate.Replay(FragmentMotion.Physics3D), Is.True, effect.LastError);
+            Assert.That(effect.Data, Is.SameAs(data));
+            Assert.That(effect.Data.Version, Is.EqualTo(version));
+            Assert.That(crate.Playback.PieceCount, Is.EqualTo(data.PieceCount));
+            Assert.That(damages, Is.EqualTo(3));
+            Assert.That(breaks, Is.EqualTo(3));
+            Assert.That(plays, Is.EqualTo(3));
+            crate.ResetCrate();
+            Assert.That(effect.ActiveCount, Is.Zero);
+        }
+    }
+}

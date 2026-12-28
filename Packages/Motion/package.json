@@ -6,6 +6,7 @@
   "unity": "6000.6",
   "dependencies": {
     "com.yu5h1.library": "1.0.1",
+    "com.yu5h1.common": "1.0.0",
     "com.unity.render-pipelines.universal": "17.3.0"
   }
 }

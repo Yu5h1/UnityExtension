@@ -1,5 +1,11 @@
 # Motion
 
+## 碎片表演
+
+`FragmentEffect` 用同一份預切資料播放原生 2D、3D 剛體或無碰撞的程序動畫。製作流程與可操作木箱見[碎片表演](Documentation/Fragments.md)。自訂 asmdef 引用 `Yu5h1Lib.Motion.Fragments` 和 `Yu5h1Lib.Common`。Sprite 來源另裝 `com.yu5h1.2d`。
+
+## 拋射與散射
+
 `com.yu5h1.motion` 提供共用 C++ 核心的薄 C# 接口，公開型別位於 `Yu5h1Lib`。使用端 asmdef 引用 `Yu5h1Lib.Motion`。套件不依賴 Animation 或 UIToolkit。
 
 Windows x64 DLL 已通過 C#／.NET Framework x64 的 779 狀態測試。Android arm64-v8a SO 已建置及檢查 ELF，尚未完成 Unity IL2CPP／裝置驗證，Android importer 保持停用。Unity Editor／Player 驗證仍待執行；詳見 `delivery.json`，不要將套件存在等同平台驗收完成。

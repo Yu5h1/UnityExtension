@@ -1,0 +1,6 @@
+{
+  "name": "Yu5h1Lib.Motion.Fragments",
+  "rootNamespace": "Yu5h1Lib",
+  "references": ["Yu5h1Lib.Common"],
+  "autoReferenced": true
+}
