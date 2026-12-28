@@ -77,6 +77,135 @@ namespace Yu5h1Lib.Tests
             Assert.Greater(skipped, 200u);
         }
 
+        /// <summary>
+        /// The owner makes a stall up in one burst, whose steps take some time themselves. From the first of them on the
+        /// host answers with the tick it will be at once the burst is over.
+        /// </summary>
+        [TestCase(20, 0.0)]
+        [TestCase(60, 0.0)]
+        [TestCase(60, 0.004)]
+        [TestCase(180, 0.004)]
+        public void AHostThatMakesUpAStallAlreadyAnswersWithTheTickItWillEndAt(int stalled, double stepSeconds)
+        {
+            double seconds = 100;
+            var host = new SynchronizedNetworkClock(Dt, () => seconds) { CatchUpSeconds = 1.0 };
+            uint skipped = 0;
+            host.HostStalled += ticks => skipped += ticks;
+            for (int i = 0; i < 100; i++) Pass(Dt);
+            double begun = seconds;
+            uint before = host.Tick;
+            Assert.AreEqual(before, host.DueTick);
+
+            void Pass(double time)
+            {
+                seconds += time;
+                host.Advance();
+            }
+
+            void AssertTold(string when) =>
+                Assert.AreEqual(before + (seconds - begun) / Dt, host.PreciseTick, 1.1, when);
+
+            Pass(stalled * (double)Dt);
+            AssertTold("first step");
+            int made = 1;
+            while (host.DueTick > host.Tick)
+            {
+                Pass(stepSeconds);
+                AssertTold($"step {++made}");
+                Assert.Less(made, 200, "It ends.");
+            }
+            Assert.AreEqual(Math.Max(0, stalled - 60), skipped, 1.0);
+            for (int i = 0; i < 20; i++) Pass(Dt);
+            AssertTold("afterwards");
+            Assert.AreEqual(host.Tick, host.DueTick);
+        }
+
+        [Test]
+        public void AHostWhoseOwnerMakesNothingUpAfterAllForgetsWhatItOwed()
+        {
+            double seconds = 100;
+            var host = new SynchronizedNetworkClock(Dt, () => seconds) { CatchUpSeconds = 1.0 };
+            for (int i = 0; i < 100; i++)
+            {
+                seconds += Dt;
+                host.Advance();
+            }
+
+            seconds += 0.5;
+            for (int i = 0; i < 10; i++)
+            {
+                host.Advance();
+                seconds += Dt;
+            }
+
+            Assert.AreEqual(host.Tick, host.DueTick);
+            Assert.AreEqual(host.Tick + 1.0, host.PreciseTick, 0.01);
+        }
+
+        /// <summary>At thirty frames a second, one or two steps at a time, the host never counts as making anything up.</summary>
+        [TestCase(1.0 / 30)]
+        [TestCase(1.0 / 45)]
+        [TestCase(1.0 / 144)]
+        public void FramesThatComeEvenlyOweNothing(double frame)
+        {
+            double seconds = 100, simulated = 100;
+            var host = new SynchronizedNetworkClock(0.02f, () => seconds) { CatchUpSeconds = 1.0 };
+            for (int i = 0; i < 1000; i++)
+            {
+                seconds += frame;
+                while (simulated + 0.02 <= seconds)
+                {
+                    simulated += 0.02;
+                    host.Advance();
+                    Assert.AreEqual(host.Tick, host.DueTick, $"frame {i}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// The host answers a waiting ping on the first step it makes up. The client goes on by one tick a step.
+        /// </summary>
+        [TestCase(24)]
+        [TestCase(60)]
+        [TestCase(180)]
+        public void AClientRunsOnEvenlyWhileItsHostMakesUpAStall(int stalled)
+        {
+            double seconds = 100;
+            var host = new SynchronizedNetworkClock(Dt, () => seconds) { CatchUpSeconds = 1.0 };
+            var client = new SynchronizedNetworkClock(Dt, () => seconds);
+            client.Follow();
+            uint last = 0;
+
+            void Client(double hostTick)
+            {
+                client.AddSample(seconds - 0.02, hostTick - 0.01 / Dt, seconds);
+                client.Advance();
+                if (last > 0) Assert.AreEqual(last + 1, client.Tick);
+                if (client.IsSynchronized) last = client.Tick;
+            }
+
+            void Together()
+            {
+                seconds += Dt;
+                host.Advance();
+                Client(host.PreciseTick);
+            }
+
+            for (int i = 0; i < 100; i++) Together();
+            for (int i = 0; i < stalled; i++)
+            {
+                seconds += Dt;
+                client.Advance();
+                Assert.AreEqual(++last, client.Tick);
+            }
+            host.Advance();
+            double answered = host.PreciseTick;
+            while (host.DueTick > host.Tick) host.Advance();
+            client.AddSample(seconds - 0.02, answered - 0.01 / Dt, seconds);
+            for (int i = 0; i < 100; i++) Together();
+            Assert.AreEqual(host.Tick, client.Tick, 1.0);
+        }
+
         [Test]
         public void AHostClockCountsItsOwnAdvances()
         {

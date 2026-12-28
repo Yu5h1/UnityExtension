@@ -28,6 +28,12 @@ namespace Yu5h1Lib.Transport
         /// </summary>
         public const float StaleToleranceTicks = 2f;
 
+        /// <summary>
+        /// Advances in a row that come no faster than time goes by, after which the owner is taken not to make up what
+        /// it owes. One such advance is ordinary: a frame is drawn between two bursts.
+        /// </summary>
+        private const int UnhurriedAdvances = 3;
+
         private readonly Func<double> _seconds;
         private readonly double[] _roundTrips = new double[SampleWindow];
         private readonly double[] _offsets = new double[SampleWindow];
@@ -38,6 +44,9 @@ namespace Yu5h1Lib.Transport
         private double _offsetRoundTrip;
         private double _error;
         private double _advancedAt;
+        /// <summary>Seconds of a host's stall that its owner has yet to make up.</summary>
+        private double _behind;
+        private int _unhurried;
 
         /// <param name="tickDeltaTime">Seconds per tick; every peer of a session uses the same value.</param>
         /// <param name="seconds">Monotonic local time source. Defaults to a process stopwatch.</param>
@@ -56,18 +65,24 @@ namespace Yu5h1Lib.Transport
 
         /// <summary>
         /// Gap between two advances of a host clock beyond which the host is taken to have stood still and jumps
-        /// forward over the lost time.
+        /// forward over the lost time. Of a gap no longer than <see cref="CatchUpSeconds"/> nothing is lost, whatever
+        /// this says.
         /// </summary>
         public double StallThresholdSeconds { get; set; } = 0.5;
         /// <summary>
         /// Time the owner itself makes up with a burst of advances after a stall, such as the engine's maximum
-        /// delta time; the jump leaves it out.
+        /// delta time; the jump leaves it out, and <see cref="DueTick"/> tells how far the burst goes.
         /// </summary>
         public double CatchUpSeconds { get; set; }
         /// <summary>Raised on a host that jumped forward, with the number of ticks it skipped.</summary>
         public event Action<uint> HostStalled;
 
         public uint Tick { get; private set; }
+        /// <summary>
+        /// The tick a host reaches once its owner has made up its stall, or <see cref="Tick"/> when nothing is owed.
+        /// It is known from the first advance after the stall on.
+        /// </summary>
+        public uint DueTick => Tick + (uint)(_behind / TickDeltaTime + 0.01);
         public float TickDeltaTime { get; }
         /// <summary>Local time used to stamp pings.</summary>
         public double Seconds => _seconds();
@@ -76,8 +91,11 @@ namespace Yu5h1Lib.Transport
         public bool IsSynchronized => !FollowsHost || _synchronized;
         /// <summary>The host tick this client estimates for the current local time.</summary>
         public double EstimatedHostTick => FollowsHost ? _offsetTicks + _seconds() / TickDeltaTime : PreciseTick;
-        /// <summary>The tick plus the share of a step elapsed since the last advance, as a host reports it.</summary>
-        public double PreciseTick => Tick + Math.Min(1.0, Math.Max(0.0, (_seconds() - _advancedAt) / TickDeltaTime));
+        /// <summary>
+        /// The tick plus the share of a step elapsed since the last advance, as a host reports it. While a stall is
+        /// being made up it counts from <see cref="DueTick"/>: a client that was told less would wait for the host.
+        /// </summary>
+        public double PreciseTick => DueTick + Math.Min(1.0, Math.Max(0.0, (_seconds() - _advancedAt) / TickDeltaTime));
 
         /// <summary>Makes this the clock of a client, discarding any earlier session's ticks and samples.</summary>
         public void Follow()
@@ -97,6 +115,8 @@ namespace Yu5h1Lib.Transport
             _offsetTicks = 0;
             _offsetRoundTrip = 0;
             _error = 0;
+            _behind = 0;
+            _unhurried = 0;
             _advancedAt = _seconds();
         }
 
@@ -108,7 +128,7 @@ namespace Yu5h1Lib.Transport
             _advancedAt = now;
             if (!FollowsHost)
             {
-                if (Tick > 0 && gap > StallThresholdSeconds) SkipLostTime(gap);
+                if (Tick > 0) CountStall(gap);
                 Tick++;
                 return;
             }
@@ -145,14 +165,38 @@ namespace Yu5h1Lib.Transport
         }
 
         /// <summary>
-        /// Moves the host over the time it stood still, so that clients, which kept counting, need not wait for it.
+        /// Notes what the owner owes after a gap, and what it pays with each advance. Gaps of less than two ticks are the
+        /// ordinary unevenness of frames and owe nothing.
         /// </summary>
-        private void SkipLostTime(double gap)
+        private void CountStall(double gap)
         {
-            double missed = Math.Floor((gap - CatchUpSeconds) / TickDeltaTime) - 1;
-            if (missed < 1) return;
+            if (_behind < TickDeltaTime && gap < 2.0 * TickDeltaTime)
+            {
+                _behind = 0;
+                _unhurried = 0;
+                return;
+            }
+
+            double due = _behind + gap;
+            if (gap > StallThresholdSeconds) due -= SkipLostTime(due);
+            _behind = Math.Max(0.0, Math.Min(due, CatchUpSeconds) - TickDeltaTime);
+
+            bool hurried = gap < 0.9 * TickDeltaTime || gap >= 2.0 * TickDeltaTime;
+            _unhurried = hurried ? 0 : _unhurried + 1;
+            if (_unhurried >= UnhurriedAdvances) _behind = 0;
+        }
+
+        /// <summary>
+        /// Moves the host over the time it stood still and does not make up, so that clients, which kept counting, need
+        /// not wait for it. Returns the seconds it left out.
+        /// </summary>
+        private double SkipLostTime(double due)
+        {
+            double missed = Math.Floor((due - Math.Max(CatchUpSeconds, TickDeltaTime)) / TickDeltaTime);
+            if (missed < 1) return 0.0;
             Tick += (uint)missed;
             HostStalled?.Invoke((uint)missed);
+            return missed * TickDeltaTime;
         }
 
         /// <summary>
