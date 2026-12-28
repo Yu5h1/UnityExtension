@@ -5,6 +5,7 @@
         "Yu5h1Lib.2D",
         "Yu5h1Lib.2D.Editor",
         "Yu5h1Lib.Common",
+        "Yu5h1Lib.2D.Tests",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],
