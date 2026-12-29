@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-12-27T07:13:59.350347+00:00",
+  "updated_at": "2026-12-29T09:22:59.604103+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -3607,6 +3607,45 @@
               "actor": "claude",
               "at": "2026-12-27T07:13:59.350347+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "animation-line-unity-delivery",
+      "title": "動畫線的 Unity 交付端：角色檔骨鏈、腳部 IK 與骨骼伸縮",
+      "status": "planned",
+      "priority": 2,
+      "summary": "接收動畫線（AnimationEditor）移交的 Unity 交付端實作：從角色檔建出骨鏈元件、人形匯入的腳部 IK 與骨骼伸縮。使用者 2026-12-29 決定 Unity 播放與跨端整合的實作與驗證由 Unity 側擁有（[移交依據](/document/?scope=animation-editor&path=Documentation%2FProject-Assessment-and-Implementation-Plan.md#階段-3unity-交付端改成對各線的需求)）。骨鏈解算與 BoneChainComponent 已完成。",
+      "pending_items": [
+        {
+          "id": "unity-secondary-motion-bonechain",
+          "title": "從角色 GLB 的 yu5h1lib／yu5h1.boneChains 自動建出 BoneChainComponent 與碰撞體（[UNITYEXTENSION-3](/document/?scope=animation-editor&path=Documentation%2FRequirements.UnityExtension.md#從角色-glb-的骨鏈與碰撞體設定建出骨鏈元件animation-unityextension-3)）；驗收：ponytail-character.glb 在編輯器與遊戲擺動一致、不手寫節點參數，無骨鏈的角色匯入不變",
+          "status": "planned",
+          "priority": 2,
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-29T09:22:59.604103+00:00",
+              "session": "handover-unity-playback-card-to-unity-side",
+              "session_id": "3bab5d39-691e-46a8-872a-fab92ea2bb6e"
+            }
+          ]
+        },
+        {
+          "id": "unity-foot-ik-and-bone-stretch",
+          "title": "人形匯入把腳的接觸約束轉成腳部 IK 曲線，骨骼伸縮以疊加 Animation Job 加在人形結果上（[Unity 播放](/document/?scope=data-driven&path=animation%2FDocumentation%2FCharacter-Playback.md#unity-播放)）；驗收：伸縮片段在遊戲與編輯器一致，IK 只修地形與比例的小差異，平地標準骨架的播放結果不變",
+          "status": "planned",
+          "priority": 3,
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-29T09:22:59.604103+00:00",
+              "session": "handover-unity-playback-card-to-unity-side",
+              "session_id": "3bab5d39-691e-46a8-872a-fab92ea2bb6e"
             }
           ]
         }
