@@ -1,0 +1,44 @@
+# Relay 蒙皮角色與三種物理模式
+
+Current round: `Packages/Motion/Documentation/FragmentSkinPerformance.md#驗證結果`.
+Needs: unity-editor
+
+2026-12-30，使用者授權建立獨立展示、執行 Unity 測試、量測與提交推送。Unity 6000.6.0f1。測試在獨立副本完成。操作與重跑方式見當輪文件。KFC 僅更新驗收與計畫連結。
+
+- [x] **1. 預切與場景保存**
+  Outcome: 共用一個 FragmentEffect 和一個角色來源，兩組都能切換物理。保留原有純程序動畫資料。
+  Checks:
+    - [x] **驗證角色與接觸回歸**
+      - Action: 執行 FragmentSkinSampleTests、FragmentSkinAuthoringTests、FragmentDataTests、FragmentAuthoringTests、FragmentCrateTests、ParticleFragmentContactTests、ParticleMixedFragmentTests、ParticlePlateContactTests、ParticleSegmentContactTests、ParticleSolverCaseTests。
+      - Expect: EditMode 194/194 通過。另存重開後仍有 15 和 32 片，兩段動畫可動，兩份烘焙資料均未過期，重建不覆寫已有資料夾。
+      - Observed: 初次在已加載額外未命名場景時測重複資料夾，先觸發場景保護。
+      - Resolved: 先測同名保護再重開場景，兩項檢查皆通過。
+    - [x] **驗證池化與失敗回收**
+      - Action: 執行 FragmentPlaybackTests 與 FragmentSkinPlaybackTests。
+      - Expect: PlayMode 24/24 通過。超出粒子尺寸容許值時取消整次擊破，來源仍可見，兩組都可重借。
+    - [x] **兩版編譯**
+      - Action: 用 unity_compile.py 編譯 Yu5h1Lib.Motion.Fragments 和 Yu5h1Lib.Motion.Fragments.Editor。
+      - Expect: 6000.3.9f1 及 6000.6.0f1 均零錯誤、零警告。實機播放只驗證 6000.6.0f1。
+      - Observed: 無專案參照時缺少 NUnit。6000.3 的既有專案檔仍參照舊 Core 位置。
+      - Resolved: 在臨時副本校正現有 DLL 參照後重跑。未改消費端專案。
+
+- [x] **2. 動畫與實際碰撞**
+  Outcome: 兩組在相同姿勢出發，活動中的角色和預切片沒有錯位或漏面，三種模式都能落地並再次受力。
+  Checks:
+    - [x] **比對快照和角色切換**
+      - Action: 用 Build5 的 Relay.exe 跑 D3D11 及預設 D3D12。比對 Run 播放中、18%、68% 與 Strike 播放中的三角面及切換模式前後的根物件。檢視截圖。
+      - Expect: 2,192 個頂點、4,020 個三角面。每次一份快照。最大誤差 0.000133 mm。正常啟動使用 Hybrid，依序切成原生、粒子、Hybrid 均能重播與回收。
+    - [x] **檢查靜態地面**
+      - Action: 第 15 步比較各片位移，第 150 步施力，觀察接下來 15 步。逐步檢查中心高度。
+      - Expect: 47/47 位移大於 1 cm，47/47 上升超過 2 cm。正式計時三次啟動的最低中心高度 3.042 mm。
+      - Observed: 離散碰撞時手部碎片中心曾低於地面 81.8 mm。改用連續碰撞後，部分手部接觸與一片的起始位移仍未通過。
+      - Resolved: 主體用 Continuous，細片用 Continuous Speculative，調整接觸偏移與命中角速度。保留第 15 步門檻，地面限制收緊至中心不得低於表面 1 mm。
+
+- [x] **3. 效能比較**
+  Outcome: 以相同場景與不同首模式量測三次，將驗證同步與實際非同步計時分開。
+  Checks:
+    - [x] **核對完整性**
+      - Action: 用 summarize_skin.py 讀取三組 D3D11 日誌、計時及驗證資料，與 FragmentSkinPerformance.csv 比對。
+      - Expect: 每次 2,760 筆、6 組驗證。共 8,280 筆、18 組驗證，9 列摘要相符。各輪回收後活動數為零。
+      - Observed: 原始場景的 Hybrid 啟動預熱會預留 GPU 槽，干擾原生組的初始條件。
+      - Resolved: 只在計時流程延後預熱。最後另載入未干預啟動的同場景測試連續切換。

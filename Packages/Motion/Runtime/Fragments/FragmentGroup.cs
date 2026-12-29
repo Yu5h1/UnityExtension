@@ -82,7 +82,7 @@ namespace Yu5h1Lib
             root.SetPositionAndRotation(snapshot.Position, snapshot.Rotation);
             root.localScale = snapshot.Scale;
             for (int i = 0; i < Count; i++)
-                pieces[i].Stage(snapshot, settings, hit, i, pose);
+                if (!pieces[i].Stage(snapshot, settings, hit, i, pose, out error)) return false;
             return true;
         }
 

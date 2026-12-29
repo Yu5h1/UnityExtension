@@ -75,6 +75,8 @@ namespace Yu5h1Lib.Tests
             Assert.IsNotNull(data.SkinMap);
             Assert.IsTrue(data.Supports(FragmentMotion.Procedural));
             Assert.IsFalse(data.Supports(FragmentMotion.Physics3D));
+            Assert.IsFalse(data.Supports(FragmentMotion.PhysicsParticles));
+            Assert.IsFalse(data.Supports(FragmentMotion.Physics2D));
             var generated = data.Template.transform.GetChild(0).GetComponent<MeshFilter>().sharedMesh;
             Assert.AreNotSame(cut, generated);
             bone.localPosition = Vector3.forward;
@@ -106,6 +108,52 @@ namespace Yu5h1Lib.Tests
             Assert.IsTrue(FragmentBaker.IsStale(data, skin, root, out _));
             Assert.AreEqual(version + 1, FragmentBaker.Bake(skin, root, Path).Version);
             Assert.IsFalse(FragmentBaker.IsStale(data, skin, root, out reason), reason);
+        }
+
+        [Test]
+        public void PhysicalBakePersistsFrameAndRejectsInvalidReplacementsBeforeWriting()
+        {
+            var piece = root.transform.GetChild(0);
+            var center = cut.bounds.center;
+            cut.vertices = Array.ConvertAll(cut.vertices, p => p - center);
+            cut.RecalculateBounds();
+            piece.localPosition = center;
+            piece.gameObject.AddComponent<Rigidbody>();
+            var proxy = piece.gameObject.AddComponent<BoxCollider>();
+            proxy.center = Vector3.zero;
+            proxy.size = new Vector3(0.5f, 1f, 0.1f);
+            int version = FragmentBaker.Bake(skin, root, Path).Version;
+            AssetDatabase.ImportAsset(Path, ImportAssetOptions.ForceSynchronousImport);
+            var data = AssetDatabase.LoadAssetAtPath<FragmentData>(Path);
+            Assert.IsTrue(data.Supports(FragmentMotion.Physics3D));
+            Assert.IsTrue(data.Supports(FragmentMotion.PhysicsParticles));
+            Assert.IsTrue(data.Supports(FragmentMotion.Procedural));
+            Assert.IsFalse(data.Supports(FragmentMotion.Physics2D));
+            var effect = skin.gameObject.AddComponent<FragmentEffect>();
+            effect.Configure(skin, data, FragmentMotion.Physics3D);
+            bone.SetLocalPositionAndRotation(Vector3.forward, Quaternion.Euler(17f, 31f, -28f));
+            Assert.IsFalse(FragmentBaker.IsStale(data, skin, root, out var reason), reason);
+            using (var preview = new FragmentPreview(effect, 5))
+            {
+                var copy = preview.Root.GetChild(0);
+                Assert.Less(Vector3.Distance(copy.position, bone.TransformPoint(center)), 0.00002f);
+                Assert.Less(Quaternion.Angle(copy.rotation, bone.rotation), 0.1f);
+                Assert.IsNull(copy.GetComponent<Rigidbody>());
+            }
+            var template = data.Template;
+            proxy.center = Vector3.right;
+            var error = Assert.Throws<ArgumentException>(() => FragmentBaker.Bake(skin, root, Path));
+            StringAssert.Contains("BoxCollider", error.Message);
+            proxy.center = Vector3.zero;
+            var extra = piece.gameObject.AddComponent<BoxCollider>();
+            Assert.Throws<ArgumentException>(() => FragmentBaker.Bake(skin, root, Path));
+            Object.DestroyImmediate(extra);
+            cut.vertices = new[] { -center, Vector3.right * 0.5f - center, Vector3.right - center };
+            error = Assert.Throws<ArgumentException>(() => FragmentBaker.Bake(skin, root, Path));
+            StringAssert.Contains("non-collinear", error.Message);
+            Assert.AreSame(template, data.Template);
+            Assert.AreEqual(version, data.Version);
+            Assert.IsTrue(data.Supports(FragmentMotion.PhysicsParticles));
         }
 
         [Test]

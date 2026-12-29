@@ -87,9 +87,10 @@ namespace Yu5h1Lib
             motion.Stop();
         }
 
-        internal void Stage(FragmentSourceSnapshot snapshot, in FragmentPlaybackSettings settings, FragmentHit hit,
-            int index, FragmentSkinPose pose)
+        internal bool Stage(FragmentSourceSnapshot snapshot, in FragmentPlaybackSettings settings, FragmentHit hit,
+            int index, FragmentSkinPose pose, out string error)
         {
+            error = null;
             transform.SetLocalPositionAndRotation(position, rotation);
             transform.localScale = scale;
             transform.gameObject.layer = layer;
@@ -102,7 +103,7 @@ namespace Yu5h1Lib
                 if (sprite.sprite != image) sprite.sprite = image;
             }
             else if (filter.sharedMesh != mesh) filter.sharedMesh = mesh;
-            skin?.Apply(pose);
+            if (skin != null && !skin.TryApply(pose, mode, out error)) return false;
             renderer.GetSharedMaterials(current);
             bool changed = current.Count != materials.Length;
             for (int i = 0; !changed && i < materials.Length; i++) changed = current[i] != materials[i];
@@ -114,6 +115,7 @@ namespace Yu5h1Lib
                 settings.Direction, out velocity, out spin);
             if (!float.IsFinite(velocity.sqrMagnitude + spin.sqrMagnitude))
                 throw new System.ArgumentException("The hit produces non-finite velocities.");
+            return true;
         }
 
         internal void Begin() => motion.Begin(velocity, spin);

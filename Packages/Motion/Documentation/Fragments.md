@@ -50,12 +50,17 @@
 
 ## 蒙皮模型
 
-1. 在 **Source** 指定 SkinnedMeshRenderer。來源要有骨權重或 Blend Shapes，烘焙時使用可讀的三角網格。要用骨骼動畫的當前姿勢，請讓動畫先更新。
-2. 依未變形的網格製作 **Pieces Root**。每個直接子物件使用可讀的 MeshFilter 與 MeshRenderer，保留材質和 UV。切點須在原三角面上。移除剛體、碰撞器與鏡射縮放。
-3. **Bake… → Procedural → Preview → Assembled**。檢查接縫，改變骨骼姿勢後再次按 **Assembled**。原始模型或切片改動後，以 **Rebuild…** 更新頂點對應。保留來源與原始預切組供 Editor 檢查。
-4. 在 Play Mode 切換兩種姿勢，分別命中。每次命中只取樣一次，同一場各組沿用這次的姿勢。兩個實例可以共用資料，各自更新借出的網格。需要隱藏角色時，在 `TryPlay` 的提交動作中停用來源。
+先試玩 [Relay 角色與三模式驗收](FragmentSkinPerformance.md)。儲存目前場景 → **Tools → Yu5h1Lib → Fragments → Create Skinned Character Sample** → **Play**。角色以 Hybrid 跑步。**Strike** 切換到出拳動畫，**Break** 才會打散角色。選 **18%** 或 **68%** 可以固定擊破姿勢，**Replay** 會重用同一個姿勢。切換模式後再選一次相同百分比，方便比較。
 
-片上新頂點使用原三角形的重心座標插值。完全重疊且位置、UV、法線都相同的面可能對到不同骨權重，請分開這些面。這個版本未重建動態碰撞代理，僅支援程序動畫。測試用 3 頂點、2 根骨頭的模型做了 100 次取樣，單次 `BakeMesh` CPU 時間 p95 為 0.0015 ms。這不包含逐片網格更新，請用實際模型檢查 `LastSkinBakeMilliseconds` 與完整播放成本。
+### 製作自己的角色
+
+1. 在 **Source** 指定 SkinnedMeshRenderer。來源要有骨權重或 Blend Shapes，烘焙時使用可讀的三角網格。要用骨骼動畫的當前姿勢，請讓動畫先更新。
+2. 依未變形的網格製作 **Pieces Root**。每片是直接子物件，使用可讀的 MeshFilter 與 MeshRenderer，保留材質和 UV。切點須在原三角面上。各組分配不同三角面，避免重複。先把鏡射和非單位縮放烘進幾何。
+3. 每組選一種模板。純 **Procedural** 可只用網格。要切換物理，組內每片都要有可定義方向的三個非共線頂點、動態 Rigidbody 和單一置中的實心 BoxCollider。把樞紐放在片的局部包圍盒中心。四點粒子還需要盒子的厚度小於另外兩邊，並指定同場景的 **Particle World**。
+4. 逐組 **Bake…**，選擇 **Motion** → **Preview → Assembled**。檢查接縫，改變骨骼姿勢後再次按 **Assembled**。原始模型、碰撞盒或切片改動後，以 **Rebuild…** 更新。舊版純網格資料可繼續播程序動畫，需要物理時再補齊代理並重烘。
+5. 在 Play Mode 切換兩種姿勢，分別命中。每次命中只取樣一次，同一場各組沿用這次的姿勢。兩個實例可以共用資料，各自更新借出的網格。需要隱藏角色時，在 `TryPlay` 的提交動作中停用來源。
+
+新切點使用原三角形的重心座標插值。完全重疊且位置、UV、法線都相同的面可能對到不同骨權重，請分開這些面。擊破後各片保持當下形狀，脫離骨骼。Rigidbody 會依當前姿勢調整盒子方向和大小。Physics Particles 重用四點配置，每軸尺寸變化容許 5% 加浮點誤差。超出時請拆小或改用 Rigidbody。必選組失敗會回收已借出的片並保留角色，原因見 `LastError`。
 
 ## UI 圖像
 

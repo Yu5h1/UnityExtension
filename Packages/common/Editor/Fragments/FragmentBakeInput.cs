@@ -56,7 +56,7 @@ namespace Yu5h1Lib.EditorExtension
                 first.TryGetComponent<Rigidbody>(out _) ? FragmentMotion.Physics3D : FragmentMotion.Procedural;
             if (ops.Raw is SkinnedMeshRenderer skin)
             {
-                if (Motion != FragmentMotion.Procedural)
+                if (Motion == FragmentMotion.Physics2D)
                     throw new ArgumentException(FragmentSkinMap.MotionError, nameof(root));
                 skinSource = skin.sharedMesh;
                 signature.Append("|skin:1");
@@ -65,7 +65,7 @@ namespace Yu5h1Lib.EditorExtension
             foreach (Transform piece in root.transform)
             {
                 if (!FragmentData.ValidatePiece(piece, Motion, out error))
-                    throw new ArgumentException(error, nameof(root));
+                    throw new ArgumentException(skinSource ? FragmentSkinMap.MotionError + " " + error : error, nameof(root));
                 if (piece.childCount != 0)
                     throw new ArgumentException($"Flatten nested geometry under '{piece.name}' before baking.");
                 ValidateScale(piece);

@@ -9,7 +9,7 @@ namespace Yu5h1Lib
     public sealed class FragmentSkinMap
     {
         internal const string MotionError =
-            "Skinned fragments require Procedural motion and mesh pieces without rigid bodies or collision proxies.";
+            "Use bare meshes for Procedural skin fragments, or give every piece unit scale, a dynamic Rigidbody and a single centered solid BoxCollider for 3D physics.";
 
         [Serializable]
         internal struct Sample
@@ -27,10 +27,68 @@ namespace Yu5h1Lib
             public Sample[] Vertices;
         }
 
+        /// <summary>
+        ///   Three separated bind vertices define a repeatable local frame. Its inverse converts a
+        ///   sampled frame into the piece rotation, including any rotation authored on its transform.
+        /// </summary>
+        [Serializable]
+        internal struct Frame
+        {
+            public int A, B, C;
+            public Quaternion Inverse;
+            public Vector3 Size;
+
+            internal static Frame Create(Mesh mesh, string name)
+            {
+                var points = mesh.vertices;
+                var bounds = new Bounds(points[0], Vector3.zero);
+                int a = 0, b = 0, c = 0;
+                for (int i = 0; i < points.Length; i++)
+                {
+                    bounds.Encapsulate(points[i]);
+                    if ((points[i] - points[0]).sqrMagnitude > (points[a] - points[0]).sqrMagnitude) a = i;
+                }
+                for (int i = 0; i < points.Length; i++)
+                    if ((points[i] - points[a]).sqrMagnitude > (points[b] - points[a]).sqrMagnitude) b = i;
+                var axis = points[b] - points[a];
+                float largest = 0f;
+                for (int i = 0; i < points.Length; i++)
+                {
+                    float area = Vector3.Cross(axis, points[i] - points[a]).sqrMagnitude;
+                    if (area <= largest) continue;
+                    largest = area;
+                    c = i;
+                }
+                var frame = new Frame { A = a, B = b, C = c, Size = bounds.size };
+                if (!frame.TryRotation(points, out var basis))
+                    throw new ArgumentException($"Skin piece '{name}' needs three finite, non-collinear vertices for physics.");
+                frame.Inverse = Quaternion.Inverse(basis);
+                return frame;
+            }
+
+            internal bool TryRotation(Vector3[] points, out Quaternion rotation)
+            {
+                rotation = Quaternion.identity;
+                Vector3 axis = points[B] - points[A];
+                Vector3 normal = Vector3.Cross(axis, points[C] - points[A]);
+                float length = axis.sqrMagnitude, area = normal.sqrMagnitude;
+                if (!float.IsFinite(length + area) || !(length > 1e-14f && area > length * length * 1e-10f))
+                    return false;
+                rotation = Quaternion.LookRotation(axis / Mathf.Sqrt(length), normal / Mathf.Sqrt(area));
+                return true;
+            }
+        }
+
         [SerializeField] private int _vertexCount;
         [SerializeField] private Piece[] _pieces;
+        [SerializeField] private Frame[] _frames;
+        [NonSerialized] private System.Collections.Generic.List<Collider> shapes;
 
         internal Sample[] Samples(int index) => _pieces[index].Vertices;
+        internal Frame? PhysicalFrame(int index) => _frames is { Length: > 0 } ? _frames[index] : null;
+        internal static bool SupportsMotion(FragmentMotion motion, bool physical) =>
+            motion == FragmentMotion.Procedural ||
+            physical && (motion == FragmentMotion.Physics3D || motion == FragmentMotion.PhysicsParticles);
 
         /// <summary>Builds an in-memory recipe or an editor bake. No scene or transient mesh references are kept.</summary>
         public static FragmentSkinMap Create(Mesh source, GameObject template)
@@ -46,13 +104,16 @@ namespace Yu5h1Lib
                 _vertexCount = source.vertexCount,
                 _pieces = new Piece[template.transform.childCount]
             };
+            bool physical = template.transform.GetChild(0).TryGetComponent<Rigidbody>(out _);
+            if (physical) map._frames = new Frame[map._pieces.Length];
             for (int i = 0; i < map._pieces.Length; ++i)
             {
                 var piece = template.transform.GetChild(i);
-                var mesh = PieceMesh(piece);
+                var mesh = map.PieceMesh(piece, physical);
                 if (!mesh)
                     throw new ArgumentException($"Skin piece '{piece.name}' needs a readable, non-empty MeshFilter and MeshRenderer. " + MotionError);
                 map._pieces[i].Vertices = surface.Project(piece, mesh);
+                if (physical) map._frames[i] = Frame.Create(mesh, piece.name);
             }
             return map;
         }
@@ -60,25 +121,39 @@ namespace Yu5h1Lib
         internal bool Validate(Mesh source, GameObject template, FragmentMotion motion, out string error)
         {
             error = MotionError;
-            if (motion != FragmentMotion.Procedural) return false;
+            bool physical = _frames is { Length: > 0 };
+            if (!SupportsMotion(motion, physical)) return false;
             error = "The skinned mesh or pre-cut pieces no longer match their vertex map. Rebuild the fragment data.";
-            if (!source || source.vertexCount != _vertexCount || _pieces?.Length != template.transform.childCount)
+            if (!source || source.vertexCount != _vertexCount || _pieces?.Length != template.transform.childCount ||
+                physical && _frames.Length != _pieces.Length)
                 return false;
             for (int i = 0; i < _pieces.Length; ++i)
             {
-                var mesh = PieceMesh(template.transform.GetChild(i));
+                var mesh = PieceMesh(template.transform.GetChild(i), physical);
                 if (!mesh || _pieces[i].Vertices?.Length != mesh.vertexCount) return false;
             }
             error = null;
             return true;
         }
 
-        private static Mesh PieceMesh(Transform piece)
+        private Mesh PieceMesh(Transform piece, bool physical)
         {
             if (!piece.TryGetComponent<MeshFilter>(out var filter) || !piece.TryGetComponent<MeshRenderer>(out _) ||
-                piece.TryGetComponent<Rigidbody>(out _) || piece.TryGetComponent<Collider>(out _) ||
                 piece.TryGetComponent<Rigidbody2D>(out _) || piece.TryGetComponent<Collider2D>(out _))
                 return null;
+            if (piece.TryGetComponent<Rigidbody>(out var body) != physical) return null;
+            if (physical)
+            {
+                shapes ??= new System.Collections.Generic.List<Collider>(1);
+                piece.GetComponents(shapes);
+                var shape = shapes.Count == 1 ? shapes[0] : null;
+                shapes.Clear();
+                if (piece.localScale != Vector3.one || body.isKinematic ||
+                    shape is not BoxCollider box || !box.enabled || box.isTrigger || box.center != Vector3.zero ||
+                    !(box.size.x > 0f && box.size.y > 0f && box.size.z > 0f) || !float.IsFinite(box.size.sqrMagnitude))
+                    return null;
+            }
+            else if (piece.TryGetComponent<Collider>(out _)) return null;
             var mesh = filter.sharedMesh;
             return mesh && mesh.isReadable && mesh.vertexCount > 0 ? mesh : null;
         }

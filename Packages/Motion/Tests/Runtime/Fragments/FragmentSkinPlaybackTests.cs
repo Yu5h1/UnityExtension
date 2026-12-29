@@ -159,6 +159,126 @@ namespace Yu5h1Lib.Tests
         }
 
         [Test]
+        public void RigidbodyFitsTheAnimatedFrameAndRestoresTheAuthoredBoxOnReuse()
+        {
+            ConfigurePhysicalPieces();
+            bone.SetLocalPositionAndRotation(Vector3.back, Quaternion.Euler(21f, -47f, 15f));
+            bone.localScale = Vector3.one * 1.4f;
+            Assert.IsTrue(first.TryPlay(hit, out var play), first.LastError);
+            CheckPhysicalPose(play.Root, true);
+            var borrowed = Filter(play.Root, 0);
+            var proxy = borrowed.GetComponent<BoxCollider>();
+            proxy.center = Vector3.down;
+            proxy.size = Vector3.one * 3f;
+            Assert.IsTrue(play.Cancel());
+            bone.SetLocalPositionAndRotation(Vector3.up, Quaternion.Euler(43f, 22f, 120f));
+            bone.localScale = Vector3.one;
+            Assert.IsTrue(first.TryPlay(hit, out var next), first.LastError);
+            Assert.AreSame(borrowed, Filter(next.Root, 0));
+            CheckPhysicalPose(next.Root, true);
+            Assert.IsTrue(next.Cancel());
+        }
+
+        [Test]
+        public void CollapsedSkinRejectsTheHitWithoutHidingTheSource()
+        {
+            ConfigurePhysicalPieces();
+            source.boneWeights = new[] { Weight(0), Weight(1), Weight(0) };
+            bone.localPosition = -rest[1];
+            Assert.IsFalse(first.TryPlay(hit, out _, () => first.gameObject.SetActive(false)));
+            StringAssert.Contains("collapsed", first.LastError);
+            Assert.IsTrue(first.gameObject.activeSelf);
+            Assert.AreEqual(0, first.ActiveCount);
+            bone.localPosition = Vector3.up;
+            Assert.IsTrue(first.TryPlay(hit, out var next), first.LastError);
+            CheckPose(next.Root, first.transform, bone.localPosition);
+            Assert.IsTrue(next.Cancel());
+        }
+
+        [Test]
+        public void HybridRejectsDeformedGpuProxyBeforeCommitThenReusesBothGroups()
+        {
+            if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback)
+                Assert.Ignore("Compute shaders and async readback required.");
+            ConfigurePhysicalPieces();
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            SceneManager.MoveGameObjectToScene(floor, scene);
+            var world = floor.AddComponent<FragmentParticleWorld>();
+            Assert.IsTrue(world.Configure(2, floor.GetComponent<BoxCollider>()));
+            first.AdditionalGroups = new[]
+            {
+                new FragmentGroupSettings { Data = data, Motion = FragmentMotion.PhysicsParticles, ParticleWorld = world }
+            };
+            int starts = 0;
+            first.OnPlay.AddListener(_ => ++starts);
+            Assert.IsTrue(first.Prepare(), first.LastError);
+            Assert.AreEqual(2, world.ReservedCount);
+            bone.localScale = Vector3.one * 1.4f;
+            Assert.IsFalse(first.TryPlay(hit, out _, () => first.gameObject.SetActive(false)));
+            StringAssert.Contains("four-point proxy", first.LastError);
+            Assert.IsTrue(first.gameObject.activeSelf);
+            Assert.AreEqual(0, starts);
+            Assert.AreEqual(0, world.ActiveCount);
+            Assert.AreEqual(0, first.GetActiveCount(0));
+            Assert.AreEqual(0, first.GetActiveCount(1));
+            Assert.AreEqual(1, first.GetAvailableCount(0));
+            Assert.AreEqual(1, first.GetAvailableCount(1));
+            Assert.AreEqual(2, world.ReservedCount);
+            bone.SetLocalPositionAndRotation(Vector3.forward, Quaternion.Euler(-45f, 35f, 72f));
+            bone.localScale = Vector3.one;
+            Assert.IsTrue(first.TryPlay(hit, out var play), first.LastError);
+            Assert.AreEqual(2, first.SkinCaptureCount);
+            Assert.AreEqual(1, starts);
+            Assert.AreEqual(2, world.ActiveCount);
+            CheckPhysicalPose(play.Root, true);
+            CheckPhysicalPose(play.GetGroup(1).Root, false);
+            Assert.IsTrue(play.Cancel());
+            Assert.AreEqual(0, world.ActiveCount);
+            Assert.AreEqual(2, world.ReservedCount);
+        }
+
+        private void ConfigurePhysicalPieces()
+        {
+            source.boneWeights = new[] { Weight(1), Weight(1), Weight(1) };
+            foreach (Transform piece in data.Template.transform)
+            {
+                var mesh = piece.GetComponent<MeshFilter>().sharedMesh;
+                var center = mesh.bounds.center;
+                piece.localPosition += piece.localRotation * Vector3.Scale(piece.localScale, center);
+                mesh.vertices = Array.ConvertAll(mesh.vertices, p => Vector3.Scale(piece.localScale, p - center));
+                mesh.RecalculateBounds();
+                piece.localScale = Vector3.one;
+                piece.gameObject.AddComponent<Rigidbody>();
+                var box = piece.gameObject.AddComponent<BoxCollider>();
+                box.center = Vector3.zero;
+                box.size = mesh.bounds.size + Vector3.forward * 0.1f;
+            }
+            data.Configure(first.Source, data.Template);
+            first.Motion = FragmentMotion.Physics3D;
+        }
+
+        private void CheckPhysicalPose(GameObject root, bool native)
+        {
+            CheckPose(root, bone, Vector3.zero);
+            for (int i = 0; i < data.PieceCount; ++i)
+            {
+                var authored = data.Template.transform.GetChild(i);
+                var filter = Filter(root, i);
+                var shape = filter.GetComponent<BoxCollider>();
+                Assert.AreEqual(native, shape.enabled);
+                Assert.AreEqual(!native, filter.GetComponent<Rigidbody>().isKinematic);
+                Assert.AreEqual(Vector3.zero, shape.center);
+                Assert.Less(filter.sharedMesh.bounds.center.magnitude, 0.00002f);
+                Assert.Less(Vector3.Distance(filter.transform.position, bone.TransformPoint(authored.localPosition)), 0.00002f);
+                Assert.Less(Quaternion.Angle(filter.transform.rotation, bone.rotation * authored.localRotation), 0.1f);
+                var size = authored.GetComponent<BoxCollider>().size;
+                Assert.AreEqual(size.x * bone.localScale.x, shape.size.x, 0.00002f);
+                Assert.AreEqual(size.y * bone.localScale.y, shape.size.y, 0.00002f);
+                Assert.AreEqual(size.z, shape.size.z, 0.00002f);
+            }
+        }
+
+        [Test]
         public void PhysicsAndReplacedSourceAssetsFailBeforeCommitOrCapture()
         {
             int commits = 0;

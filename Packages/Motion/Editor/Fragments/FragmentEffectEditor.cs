@@ -74,7 +74,7 @@ namespace Yu5h1Lib.EditorExtension
                 EditorGUILayout.HelpBox("UI motion uses local units per second. Hits use normalized image coordinates.", MessageType.Info);
             }
             if (adapter?.Raw is SkinnedMeshRenderer)
-                EditorGUILayout.HelpBox("Bake readable pre-cut meshes in the rest pose. Playback samples the current skin once per hit.", MessageType.Info);
+                EditorGUILayout.HelpBox("Bake readable meshes in the rest pose. Use a centered BoxCollider and dynamic Rigidbody on each unit-scale piece for physics. Four-point particles require a thin axis and nearly rigid pieces.", MessageType.Info);
             var groups = Field("_additionalGroups");
             EditorGUILayout.Space();
             EditorGUILayout.LabelField(groups.arraySize == 0 ? "Fragmentation" : "Primary group", EditorStyles.boldLabel);
@@ -453,7 +453,11 @@ namespace Yu5h1Lib.EditorExtension
                 {
                     var motion = field.propertyPath == "_data" ? "_motion" :
                         field.propertyPath.Substring(0, field.propertyPath.LastIndexOf('.') + 1) + nameof(FragmentGroupSettings.Motion);
-                    Field(motion).intValue = (int)FragmentMotion.Procedural;
+                    var baked = Field(field.propertyPath).objectReferenceValue as FragmentData;
+                    var selection = Field(motion);
+                    if (baked && !baked.Supports((FragmentMotion)selection.intValue))
+                        selection.intValue = (int)(baked.Supports(FragmentMotion.Physics3D)
+                            ? FragmentMotion.Physics3D : FragmentMotion.Procedural);
                     serializedObject.ApplyModifiedProperties();
                 }
                 _issue = null;

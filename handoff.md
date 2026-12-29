@@ -4,7 +4,7 @@
 
 ## Current Direction
 
-- 碎片元件由 [Motion 製作指南](Packages/Motion/Documentation/Fragments.md) 進入，見[來源與播放](checklists/fragment-effect.checklist)、[木箱三模式](checklists/fragment-particles.checklist)、[單一元件多組驗收](checklists/fragment-groups.checklist)與[蒙皮、UI 和混合接觸](checklists/fragment-sources.checklist)。保留現有 AdapterFactory。混合模式的原生木板與粒子木屑分開碰撞。[木箱 P2、P3 驗收](checklists/fragment-crate-contacts.checklist)涵蓋高速抬板、下衝、落地和重播。長力臂與板邊的子步判讀見[混合碎片實測](Packages/Motion/Documentation/FragmentMixedContacts.md)。
+- 碎片元件由 [Motion 製作指南](Packages/Motion/Documentation/Fragments.md) 進入，見[來源與播放](checklists/fragment-effect.checklist)、[木箱三模式](checklists/fragment-particles.checklist)、[單一元件多組驗收](checklists/fragment-groups.checklist)與[蒙皮、UI 和混合接觸](checklists/fragment-sources.checklist)。保留現有 AdapterFactory。混合模式的原生木板與粒子木屑分開碰撞。[木箱 P2、P3 驗收](checklists/fragment-crate-contacts.checklist)涵蓋高速抬板、下衝、落地和重播。長力臂與板邊的子步判讀見[混合碎片實測](Packages/Motion/Documentation/FragmentMixedContacts.md)。 [Relay 角色驗收](checklists/fragment-skin.checklist)涵蓋實際蒙皮動畫、47 片與三種物理模式。
 
 - uGUI 驗收入口：由 [AcceptanceDemo 採用紀錄](Packages/UI/Documentation/Yu5h1Lib.UX/AcceptanceDemo.md) 進入，包含 VCP sample 的搜尋、格線與切換驗證。
 - uGUI ChatPanel（VCP sample）：直向試用後依 [示範版對齊計畫](Documentation/ChatPanelDemoParityPlan.md) 接續。訊息區採用與試用入口見 [ChatPanel 採用紀錄](Packages/UI/Documentation/Yu5h1Lib.UX/ChatPanel.md)，實機檢查見 [ui-chatpanel](checklists/ui-chatpanel.checklist)。產品遷移與舊版退役留待試用確認。
