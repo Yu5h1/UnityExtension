@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-12-29T09:22:59.604103+00:00",
+  "updated_at": "2026-12-29T09:32:46.553021+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -3617,7 +3617,7 @@
       "title": "動畫線的 Unity 交付端：角色檔骨鏈、腳部 IK 與骨骼伸縮",
       "status": "planned",
       "priority": 2,
-      "summary": "接收動畫線（AnimationEditor）移交的 Unity 交付端實作：從角色檔建出骨鏈元件、人形匯入的腳部 IK 與骨骼伸縮。使用者 2026-12-29 決定 Unity 播放與跨端整合的實作與驗證由 Unity 側擁有（[移交依據](/document/?scope=animation-editor&path=Documentation%2FProject-Assessment-and-Implementation-Plan.md#階段-3unity-交付端改成對各線的需求)）。骨鏈解算與 BoneChainComponent 已完成。",
+      "summary": "接收動畫線（AnimationEditor）移交的 Unity 交付端工作。使用者 2026-12-29 決定 Unity 播放與跨端整合的實作與驗證由 Unity 側擁有（[移交依據](/document/?scope=animation-editor&path=Documentation%2FProject-Assessment-and-Implementation-Plan.md#階段-3unity-交付端改成對各線的需求)）。骨鏈解算與 BoneChainComponent 已完成，由角色檔建出骨鏈元件待做；腳部 IK 與骨骼伸縮只是方向紀錄，尚無消費端提出。",
       "pending_items": [
         {
           "id": "unity-secondary-motion-bonechain",
@@ -3636,7 +3636,7 @@
         },
         {
           "id": "unity-foot-ik-and-bone-stretch",
-          "title": "人形匯入把腳的接觸約束轉成腳部 IK 曲線，骨骼伸縮以疊加 Animation Job 加在人形結果上（[Unity 播放](/document/?scope=data-driven&path=animation%2FDocumentation%2FCharacter-Playback.md#unity-播放)）；驗收：伸縮片段在遊戲與編輯器一致，IK 只修地形與比例的小差異，平地標準骨架的播放結果不變",
+          "title": "方向紀錄，驗收條件等消費端提出時再訂：伸縮「以疊加的 Animation Job 加在人形結果上」；腳部「IK 只修正地形與角色比例造成的小差異」（[Unity 播放](/document/?scope=data-driven&path=animation%2FDocumentation%2FCharacter-Playback.md#unity-播放)、[等消費端提出](/document/?scope=animation-editor&path=Documentation%2FProject-Assessment-and-Implementation-Plan.md#23-等消費端提出)）",
           "status": "planned",
           "priority": 3,
           "activity": [
@@ -3644,6 +3644,28 @@
               "event": "created",
               "actor": "claude",
               "at": "2026-12-29T09:22:59.604103+00:00",
+              "session": "handover-unity-playback-card-to-unity-side",
+              "session_id": "3bab5d39-691e-46a8-872a-fab92ea2bb6e"
+            },
+            {
+              "event": "updated",
+              "actor": "claude",
+              "at": "2026-12-29T09:32:46.553021+00:00",
+              "session": "handover-unity-playback-card-to-unity-side",
+              "session_id": "3bab5d39-691e-46a8-872a-fab92ea2bb6e"
+            }
+          ]
+        },
+        {
+          "id": "issue-bone-chain-writeback-differs-from-editor",
+          "title": "問題：BoneChainComponent 寫回和編輯器、BoneChain 規範不同（只讀程式，未跑 Unity 重現）。Aim 轉在每段子端且疊上父段旋轉（BoneChainComponent.cs 158–161；應轉父端，見 AnimationEditor secondary-motion.js applyChain 91–99）；沒有動畫驅動的骨頭，137 行把上一格模擬結果當成動畫姿勢",
+          "status": "planned",
+          "priority": 2,
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-29T09:32:46.553021+00:00",
               "session": "handover-unity-playback-card-to-unity-side",
               "session_id": "3bab5d39-691e-46a8-872a-fab92ea2bb6e"
             }
