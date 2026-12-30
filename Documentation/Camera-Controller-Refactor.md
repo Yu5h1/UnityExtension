@@ -4,7 +4,7 @@
 >
 > 共用控制工作：[Camera Controller 任務卡](http://127.0.0.1:8001/?scope=unity-extension&pin=camera-controller)。
 >
-> 狀態（2026-12-30）：控制、跟隨、觀看方向與輸入來源已經做好，用於 Combat-Aesthetics 的 3D 場景。姿態、過渡、換鏡頭與返回還沒有做。
+> 狀態（2026-12-31）：〈重構步驟〉第 1 到 3 步做完。姿態入口與過渡（`10a3af2`）用於 Combat-Aesthetics 與 KFC，換鏡頭與返回（`076759e`）用於 KFC。MotionGen 與 VCP 還沒有遷移。
 
 ## 系統階層與關係
 
@@ -14,9 +14,9 @@ UnityExtension 共用攝影機（Packages/common/Runtime/Camera）
 ├─ CameraController：持有狀態，唯一寫入攝影機的地方 ───── 已有
 │  ├─ CameraFollow：跟隨 ──────────────────────────── 已有
 │  ├─ CameraLookDirection：觀看方向，可鎖定 ────────── 已有
-│  └─ 姿態入口：讓應用換成自己算的畫面 ───────────────── 未做，由 3D 計畫建立
-├─ CameraPose／CameraPoseBlend：一個畫面，與兩個畫面間的過渡 ─ 未做，由 3D 計畫建立
-└─ CameraShotPlayer：移到事件畫面、等待、通知、返回 ───── 未做，由本文件建立
+│  └─ 姿態入口：讓應用換成自己算的畫面 ───────────────── 已有
+├─ CameraPose／CameraPoseBlend：一個畫面，與兩個畫面間的過渡 ─ 已有
+└─ CameraShotPlayer：移到事件畫面、等待、通知、返回 ───── 已有
 
 各應用（決定用哪個畫面）
 ├─ Combat-Aesthetics：第三人稱、第一人稱、事件鏡頭（CombatCameraDirector）
@@ -192,7 +192,7 @@ void FixedUpdate()
 | 步驟 | 做什麼 | 檔案 | 怎麼確認 | 風險 |
 | --- | --- | --- | --- | --- |
 | 1 | 姿態、過渡、`poseOverride` | 依 3D 計畫 | 該計畫的測試，加上「一幀內重複 `Evaluate(0)`」 | 現有第三人稱的畫面不能變 |
-| 2 | `CameraShotPlayer` | 新檔與 `CameraShotPlayerTests` | EditMode：兩種過渡、目標移動、中途取代、在通知裡接著播、到位後停住、等待與移動使用不同時間、時間為 0 | 低；還沒有人使用 |
+| 2 | `CameraShotPlayer` | 新檔與 `CameraShotPlayerTests` | EditMode：兩種過渡、目標移動、中途取代、在通知裡接著播、到位後停住、等待與移動使用不同時間、時間為 0 | 低；目前由 KFC 使用 |
 | 3 | KFC 接上 | 只改 KFC，見 KFC 文件步驟 3、4 | 逐格比對 | 在 KFC 那邊 |
 | 4 | 收斂 Orbit，遷移 MotionGen 與 VCP | 見下節 | 各專案的操作逐項比對 | 各自的保存與事件不能斷 |
 | 5 | 移除 Core 的 `CameraController` | Core | 先確認各專案沒有繼承或呼叫 | Core 變更另外授權 |
