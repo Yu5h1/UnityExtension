@@ -50,9 +50,9 @@ Tween 首輪透過 `Timer.ISource` 取時間，基本 Tween 的單週期播放�
 
 2026-11-17 的 KFC `Simple.unity` 樣本使用 `SpriteFramePlayer` 與共用影格計算，驗證條件、結果與套件配置收錄於 [Unity 驗證紀錄](Tween-Unity-Validation.md#kfc-逐格播放樣本)。正式場景與 Prefab 的替換依本節條件驗收。
 
-貼圖 driver 已從 Animation 移到 `common`，由 `MaterialController` 每幀驅動。`TextureSequenceDriver` 逐格更換整張材質貼圖，BonghuoVR 的捕魚測試場景有五張貼圖、12 FPS 的案例。`TextureSheetDriver` 逐格更新材質 UV，`Sulfuric Fire Line` 有 5×5、25 FPS 的案例。兩個 driver 共用 `FrameStepResolver` 計算影格。KFC 的 `DOSpriteAnimation` 直接指定 `Image.sprite` 或 `SpriteRenderer.sprite`。 [材質整合紀錄](../.agents/plans/Component_Convergence.md) · [現行 Sprite 元件](../Packages/Plugins/DOTween/Runtime/Component/DOSpriteAnimation.cs)
+貼圖 driver 已從 Animation 移到 `common`，由 `MaterialController` 每幀驅動。`TextureSequenceDriver` 逐格更換整張材質貼圖，BonghuoVR 的捕魚測試場景有五張貼圖、12 FPS 的案例。`TextureSheetDriver` 逐格更新材質 UV，`Sulfuric Fire Line` 有 5×5、25 FPS 的案例。兩個 driver 共用 `FrameStepResolver` 計算影格。逐格換 `Image.sprite` 或 `SpriteRenderer.sprite` 由 Animation 的 `SpriteFramePlayer` 負責。 [材質整合紀錄](../.agents/plans/Component_Convergence.md) · [現行 Sprite 元件](../Packages/Animation/Runtime/Component/SpriteFramePlayer.cs)
 
-遷移做法已定案（2026-12-31）：循環的使用點改用 `Behaviours.Timer` 加 `Behaviours.Repeater`，由 `SpriteFramePlayer` 依進度換圖；齒輪按鈕只用 `SetSprite(int)`。元件分工、先決條件與 `Loading` 的改接在 [Timer 重構計畫](Timer_Refactor.md#換圖與材質)。
+遷移做法已定案（2026-12-31）：循環的使用點改用 `Behaviours.Timer` 加 `Behaviours.Repeater`，由 `SpriteFramePlayer` 依進度換圖；齒輪按鈕只用 `SetSprite(int)`。2026-12-31 已全部改接並刪除 `DOSpriteAnimation`（KFC `ea334b6`、UnityExtension `3d98ec0`），結果在 [Timer 重構計畫 § 已通過](Timer_Refactor.md#已通過)。元件分工在 [同文件的換圖與材質](Timer_Refactor.md#換圖與材質)。
 
 ### 影格計算與顯示分工
 
@@ -69,7 +69,7 @@ Tween 首輪透過 `Timer.ISource` 取時間，基本 Tween 的單週期播放�
 | `Assets/Scenes/Start.unity` 的 `Artwork/底圖/流星` | `SpriteRenderer`，6 張 Sprite，啟用後每 2 秒循環。 | Timer 2 秒，縮放時間。啟用後自動播放，6 張影格依原順序每 2 秒循環。暫停及恢復時核對縮放時間的行為。 |
 | `Assets/Scenes/A001.unity` 的 `OldMan` | 7 張 Sprite，啟用後每秒循環。 | Timer 1 秒。以原 `OldMan.prefab` 的場景實例核對繼承與覆寫。確認啟用後自動播放，7 張影格依原順序每秒循環。 |
 | `Assets/Scenes/A001.unity` 的 `繪製提示1_結果` | `SpriteRenderer`，10 張 Sprite，啟用後每 3 秒循環。 | Timer 3 秒。讓原場景流程顯示與隱藏提示。確認顯示時 10 張影格依原順序每 3 秒循環，重新顯示時與原版的起始影格及啟停行為一致。 |
-| `Assets/Resources/UI/Loading.prefab` 的 `Loading/Loading.../Image` | `Image`，6 張 Sprite，每秒循環。`UI_Manager` 從 Resources 載入，使用非縮放時間。 | Timer 1 秒，非縮放時間。已於 2026-11-17 換成 `SpriteFramePlayer`，改用 Timer 加 Repeater 的條件見 [Timer 重構計畫 § 待改接](Timer_Refactor.md#待改接)。 |
+| `Assets/Resources/UI/Loading.prefab` 的 `Loading/Loading.../Image` | `Image`，6 張 Sprite，每秒循環。`UI_Manager` 從 Resources 載入，使用非縮放時間。 | Timer 1 秒，非縮放時間。已於 2026-11-17 換成 `SpriteFramePlayer`，2026-12-31 改用 Timer 加 Repeater，結果見 [Timer 重構計畫 § 已通過](Timer_Refactor.md#已通過)。 |
 | `Assets/StaticResources/Gear/gearbutton.prefab` | 兩張 Sprite，啟用時不自動播放，由 UnityEvent 呼叫 `SetSprite(0/1)`。 | 保留 `SetSprite(int)` 的方法簽章、目標與原參數。觸發兩個原事件，確認立即顯示對應影格，並維持到下一次指定。 |
 | `Assets/StaticResources/Gear/gearButtonDoor.prefab` 的 `button` | 兩張 Sprite，啟用時不自動播放，保留 `SetSprite(0/1)` 事件，在 `A001`、`A002` 都有實例。 | 在 `A001` 與 `A002` 各觸發原按鈕流程，確認 `SetSprite(0/1)` 仍命中原目標且顯示對應影格。核對 Prefab 實例覆寫與同一流程中的其他 UnityEvent。 |
 

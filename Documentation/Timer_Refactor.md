@@ -2,7 +2,7 @@
 
 > Task ID: timer-refactor
 
-> 狀態：設計已全部定案（2026-12-31）。第一階段已完成：進度輸出、接續、`Stop(true)` 修正、元件版 Repeater、Driver 的進度入口、VCP 改接與內建重複的退役。KFC 讀取圖示的改接與 `SpriteFramePlayer` 時鐘的移除尚未完成。
+> 狀態：設計已全部定案（2026-12-31），改接已完成：進度輸出、接續、`Stop(true)` 修正、元件版 Repeater、Driver 的進度入口、VCP 與 KFC 改接、內建重複的退役、`SpriteFramePlayer` 時鐘的移除與 `DOSpriteAnimation` 的刪除。提交在本機尚未推送；執行檔與實際畫面尚待使用者測試。
 >
 > 本文件擁有時間、重複與影格換算的分工，Timer 的修正與退役，以及受影響專案的盤點與改接方式。Repeater 與 Resolver 家族的設計在 [原子組件](../.agents/plans/AtomicComponents.md)，補間的播放控制與 KFC `DOSpriteAnimation` 的遷移條件在 [TweenBehaviour 遷移計畫](TweenBehaviour-Migration-Plan.md)，進度在 [Timer 任務卡](../report.json)。
 
@@ -79,7 +79,8 @@ Yu5h1Lib
 | Timer 內建重複 | 已移除（Core `cd5f203`、UnityExtension `b00291d`，2026-12-31）。[Timer](../../Core/Runtime/Source/Timer.cs) · [TimerEvent](../../Core/Runtime/Source/TimerEvent.cs) · [Behaviours.Timer](../Packages/common/Runtime/Animation/Timer.cs) |
 | 進度輸出、接續、`Stop(true)` | 已實作（Core `5b6f68d`、UnityExtension `50797b4`）。 |
 | 元件版 `Repeater` | 已實作。[Repeater](../Packages/common/Runtime/Resolver/Repeater.cs) |
-| Driver 層 | `SpriteFramePlayer` 與 `MaterialController` 能收進度，材質 Driver 只收數值。`SpriteFramePlayer` 的時鐘仍保留給 KFC。見 [換圖與材質](#換圖與材質)。 |
+| Driver 層 | `SpriteFramePlayer` 與 `MaterialController` 能收進度，材質 Driver 只收數值。`SpriteFramePlayer` 加了進度曲線（UnityExtension `fadc795`），時鐘已移除（`4b7dd6a`）。見 [換圖與材質](#換圖與材質)。 |
+| KFC 逐格換圖 | 已改接（KFC `ea334b6`，2026-12-31），`DOSpriteAnimation` 已刪除（UnityExtension `3d98ec0`）。見[已通過](#已通過)。 |
 | 批次驗證 | 2026-12-31 在 6000.6.0f1 與 6000.3.9f1 以隔離專案的 PlayMode 測試通過[下列項目](#進度元件版-repeater-與-driver)。測試專案是暫時的，套件內沒有 Timer 與 Repeater 的測試。 |
 
 ## 設計
@@ -149,7 +150,7 @@ Yu5h1Lib
 | `Image`／`SpriteRenderer` 的圖 | `Behaviours.Timer` 的進度 → `SpriteFramePlayer` → 換圖。不經過 `MaterialController`。 |
 | 材質的貼圖或 UV | `Behaviours.Timer` 的進度 → `MaterialController` → 材質 Driver → 材質。沒有終點的循環由 `MaterialController` 提供時間。 |
 
-收進度的方法是 `SpriteFramePlayer.SetProgress(float)` 與 `MaterialController.SetProgress(float)`。收到進度後自動播放停止；`MaterialController.SetFrame(int)` 相同，否則[常見組合](#責任分工)的手動指定影格會在下一次更新被蓋掉，2026-12-31 盤點沒有既有接線或程式依賴舊行為。`MaterialController` 在 `SetDriver` 之後回到自動播放。`MaterialDriver.Drive(materials)`（自行帶入縮放時間）保留給 KFC 的 `KfcSpriteFrameSample`。
+收進度的方法是 `SpriteFramePlayer.SetProgress(float)` 與 `MaterialController.SetProgress(float)`。收到進度後自動播放停止；`MaterialController.SetFrame(int)` 相同，否則[常見組合](#責任分工)的手動指定影格會在下一次更新被蓋掉，2026-12-31 盤點沒有既有接線或程式依賴舊行為。`MaterialController` 在 `SetDriver` 之後回到自動播放。自行帶入縮放時間的 `MaterialDriver.Drive(materials)` 只剩 KFC 的測試腳本使用，腳本改為傳入時間後已移除（UnityExtension `4b7dd6a`）。
 
 兩端都不引用 Timer，只收數值。有三個現成的理由：`TextureScrollDriver` 是連續捲動，沒有終點；KFC 齒輪按鈕由事件手動指定影格，沒有計時；補間的暫停與反播由 runner 管理，進度不一定來自 Timer。材質 Driver 又是可被多個物件共用的資產，不能保存某一輪的計時狀態。
 
@@ -157,13 +158,13 @@ Yu5h1Lib
 
 | 情形 | 誰決定速度 | 影格怎麼算 |
 |---|---|---|
-| 換圖 | Timer 的秒數 | 由進度換算：進度 × 格數取整，進度到 1 時停在最後一格 |
+| 換圖 | Timer 的秒數 | 由進度換算：進度先經過 `SpriteFramePlayer` 的進度曲線（預設直線），再 × 格數取整，算出的值到 1 時停在最後一格 |
 | 材質，用 Timer 播放 | Timer 的秒數 | 同上 |
 | 材質，沒有終點的循環 | `FrameStepResolver` 的 fps | 由經過秒數換算，到底後回到第一格 |
 
 fps 只留給沒有終點的材質循環，換圖不再使用。依進度的換算是 `FrameStepResolver.ResolveProgress`。
 
-下表的「現況」是改動前的行為。`MaterialController` 與三個材質 Driver 已照「改成」完成；`SpriteFramePlayer` 已能收進度，時鐘還沒拿掉。
+下表的「現況」是改動前的行為。表列元件都已照「改成」完成（2026-12-31）。
 
 | 元件 | 現況 | 改成 |
 |---|---|---|
@@ -172,7 +173,7 @@ fps 只留給沒有終點的材質循環，換圖不再使用。依進度的換�
 | `TextureSequenceDriver`、`TextureSheetDriver` | `Drive()` 自己讀 `Timer.Scaled.time`，再用 fps 換算。 | 只收數值，能依時間或進度選格。 |
 | `TextureScrollDriver` | `Drive()` 直接讀 `Time.time`。 | 只收時間，維持連續捲動。 |
 
-`SpriteFramePlayer` 移除的成員是 `frameStep`、`playOnEnable`、`useUnscaledTime`、`Play()`、`Pause()`、`Stop()` 與 `IsPlaying`。2026-12-31 以文字搜尋盤點 `W:/UnityProject` 各專案與共用套件：
+`SpriteFramePlayer` 移除的成員是 `frameStep`、`playOnEnable`、`useUnscaledTime`、`Play()`、`Pause()`、`Stop()` 與 `IsPlaying`。2026-12-31 移除前以文字搜尋盤點 `W:/UnityProject` 各專案與共用套件：
 
 | 成員 | 使用者 |
 |---|---|
@@ -182,6 +183,18 @@ fps 只留給沒有終點的材質循環，換圖不再使用。依進度的換�
 | UnityEvent 接線 | 只有 `Simple.unity` 的 `SetSprite(1)`，保留不變 |
 
 正式內容沒有使用 `Pause()`。測試腳本裡的暫停檢查隨時鐘一起移除。
+
+**進度曲線。** `SpriteFramePlayer.progressCurve` 是一條 `AnimationCurve`，`SetProgress` 先把進度經過它再取格。預設是 0 到 1 的直線，每格在一輪裡佔的時間相同，沒有設定過的元件讀回來就是直線。`SetSprite(int)` 不經過曲線。
+
+加它的原因是「搬到共用元件不能改變專案原本的表現」。原本的 `DOSpriteAnimation` 用 `RoundToInt` 把補間值取成影格索引，再加上緩動，每格的時間並不相等。把進度換算成值屬於 Driver 可以做的事，寫法比照 common 的 `LightAddon.intensityCurve`。由派工的主 session 在 2026-12-31 決定。要調整節奏就在該物件的 Inspector 改曲線。
+
+| KFC 使用點 | 原版換算（`p` 是一輪的進度） | 曲線 |
+|---|---|---|
+| `Start.unity` 的流星（6 張，最後一張是空的） | `e = OutCirc(p)`，索引 `RoundToInt(-1 + 6e)`，即 `floor(6 × (e − 1/12))` | `OutCirc(p) − 1/12`。OutCirc 起點斜率無限大，取樣 23 個 key，格子切換點正好落在 key 上。 |
+| `繪製提示1_結果`（10 張） | 索引 `RoundToInt(9p)`，即 `floor(10 × (0.05 + 0.9p))`：頭尾各 1/6 秒，中間各 1/3 秒 | 0.05 到 0.95 的直線 |
+| `OldMan`（7 張） | 第一圈第一張 3/14 秒，之後每張 1/7 秒 | 直線。每張 1/7 秒，不重現第一圈與固定的 1/14 秒相位差。 |
+
+沒有採用的做法：把圖片清單展開成不等長（只能解 `繪製提示1_結果`，流星的緩動仍重現不了）、接受差異、在元件上另做緩動型別。`MaterialController` 沒有使用者需要曲線，先不加。
 
 ### Timer 要補的地方
 
@@ -254,8 +267,6 @@ Driver 層同樣保留：`FrameStepResolver` 的 `fps`、材質 Driver 的序列
 
 | 專案 | 位置 | 現況 | 要做的事 |
 |---|---|---|---|
-| KFC | `Assets/Resources/UI/Loading.prefab` 的 `Loading/Loading.../Image` | `SpriteFramePlayer` 以自己的時鐘播 6 張圖，6 FPS、非縮放時間、啟用時自動播放。 | 改成 1 秒、非縮放的 `Behaviours.Timer`，加 `count = -1` 的 `Behaviours.Repeater` 與只換圖的 `SpriteFramePlayer`。 |
-| KFC | 測試場景 `Assets/Test/SpriteFramePlayback/Simple.unity` 與 `Editor/KfcSpriteFrameSample.cs` | 場景的 `Loading` 與上面相同，`Gear` 只由 `SetSprite(1)` 指定影格。腳本會建立場景並檢查播放、暫停與時間軸。 | `Loading` 比照改接，`Gear` 只留圖片清單。腳本改為檢查 Timer 加 Repeater 的循環與手動指定影格，移除暫停與時間軸的檢查。 |
 | MotionGen | `Assets/Test/test.unity` 的 `GameObject`（`Behaviours.Timer`） | 每輪 1 秒、`RepeatCount = 2`，三個事件各自呼叫 `Log`。場景不在建置清單。套件以 git 網址鎖定在舊版，更新套件後才會受影響。 | 這是原本用來核對內建重複的測試場景。更新套件後重複設定會被丟棄，場景只跑一輪。要保留三輪測試時依[資料對照](#資料場景prefab)改接。 |
 
 VCP 另有一份未納入版控的 `Assets/Test/testWebGL.unity`，內含 `ThinkingTimer`（`RepeatCount = -1`），看起來是舊格式的殘留，未以 Unity 核對是否還會被讀入。是否保留由 VCP 決定。
@@ -267,6 +278,10 @@ VCP 另有一份未納入版控的 `Assets/Test/testWebGL.unity`，內含 `Think
 | KFC | `Assets/Scenes/A005.unity` 的 `TentacleTrap` | 單次 5 秒 Timer 加場景內嵌的 `RepeaterObject`（`count = -1`）。專案內兩個序列化 Timer 的 `RepeatCount` 都是 0，沒有程式使用重複成員。 |
 | VCP | `sequential` 請求的思考提示 | 完成回呼裡用 `RepeaterObject.TryResolve` 計次後再啟動。歸零舊次數的那一行已刪除（VCP `cc22459`）。 |
 | VCP | `Assets/Scene/vcp_AudioClient.unity` 的 `characterplatform` | 單次 15 秒 Timer 加場景內嵌的 `RepeaterObject`（`count = -1`），`_resolving` 呼叫 `Behaviours.Timer.Start()` 與原本的 `CharacterOption.TryPlay`。場景在建置清單中但停用。同場景的語音事件用啟用／停用這個元件來開關閒置動作（VCP `9afec02`）。 |
+| KFC | `Assets/Resources/UI/Loading.prefab` 的 `Loading/Loading.../Image` | 1 秒、非縮放的 `Behaviours.Timer`，加 `count = -1` 的元件版 Repeater 與只換圖的 `SpriteFramePlayer`。`Image` 的預設圖改成第一張 `筆00`，啟用的第一幀不再閃出別張。 |
+| KFC | `Start.unity` 的流星（2 秒）、`A001.unity` 與 `A001 backup.unity` 的 `OldMan`（1 秒）、上述兩個場景與 `A001 00.unity` 的 `繪製提示1_結果`（3 秒） | 同樣的 Timer、Repeater 與 `SpriteFramePlayer` 組合，縮放時間，曲線見[換圖與材質](#換圖與材質)。 |
+| KFC | `gearbutton.prefab` 與 `gearButtonDoor.prefab` | 只有圖片清單的 `SpriteFramePlayer`。`SetSprite(0/1)` 的事件、目標與參數不變，元件的 fileID 沿用。 |
+| KFC | `Assets/Test/SpriteFramePlayback/Simple.unity` 與 `Editor/KfcSpriteFrameSample.cs` | 比照改接，暫停與時間軸的檢查移除。這兩個檔案被 KFC 的 `.gitignore` 排除，改動只在本機。 |
 
 KFC 的 `Assets/Editor/Inspector/RouteTracerEditor.cs:28-33` 有一段註解掉的程式提到 `repeatCounter` 與 `repeatCount`，不影響編譯。
 
@@ -284,18 +299,18 @@ KFC 的 `Assets/Editor/Inspector/RouteTracerEditor.cs:28-33` 有一段註解掉�
 
 ### 使用 Driver 的資產
 
-2026-12-30 以腳本 GUID 搜尋。下列材質資產都是沒有終點的循環，沿用 fps，不需要改接。材質 Driver 改為只收數值後，要核對它們的播放速度與順序不變。`SpriteFramePlayer` 的使用點在[需要動作](#需要動作)。
+2026-12-30 以腳本 GUID 搜尋。下列材質資產都是沒有終點的循環，沿用 fps，不需要改接。材質 Driver 改為只收數值後，要核對它們的播放速度與順序不變。`SpriteFramePlayer` 的使用點在[已經改接](#已經改接)。
 
 | 專案 | 使用點 |
 |---|---|
 | 蹦火 | `TextureSheetDriver`：`5x5 24fps.asset`、`Sulfuric Fire Line_TextureSheet.asset`、測試場景 `SpringBoneTest.unity`。`TextureSequenceDriver`：`低密度.asset`、`高密度.asset`、測試場景 `boat fishing test.unity`（2 處）。`TextureScrollDriver`：`原版水管噴流.asset`。`MaterialController`：`pip.prefab`、`Fishing Hose.prefab`、`Sulfuric Fire Line.prefab`、`Torch Performance.prefab` 與上述測試場景。Editor 工具 `FishingBoatPrefabSetup.Migration` 以字串設定 `MaterialController` 的 `driver`。 |
 | 共用套件 | Unified-Solver 的測試場景 `test solver mesh.unity` |
 
-KFC 其餘 `DOSpriteAnimation` 的使用點與遷移條件在 [TweenBehaviour 遷移計畫 § Sprite 逐格播放遷移](TweenBehaviour-Migration-Plan.md#sprite-逐格播放遷移)。其中的循環要等[改接的先後](#改接的先後)列的三件事，齒輪按鈕只手動指定影格，不用等。
+KFC 原本的 `DOSpriteAnimation` 使用點與遷移條件在 [TweenBehaviour 遷移計畫 § Sprite 逐格播放遷移](TweenBehaviour-Migration-Plan.md#sprite-逐格播放遷移)，已全部改接（2026-12-31）。
 
 ### 改接的先後
 
-KFC 讀取圖示要等三件事都完成（2026-12-31 已完成）：`Behaviours.Timer` 的進度事件、元件版 Repeater、保留零頭的接續。少了最後一項，每圈都會多出一點時間，循環會逐漸變慢。讀取圖示與測試場景改接後，才移除 `SpriteFramePlayer` 的時鐘。
+KFC 的循環使用點依賴三件事：`Behaviours.Timer` 的進度事件、元件版 Repeater、保留零頭的接續。少了最後一項，每圈都會多出一點時間，循環會逐漸變慢。順序是三件事完成、KFC 改接、移除 `SpriteFramePlayer` 的時鐘、刪除 `DOSpriteAnimation`，2026-12-31 依序完成。
 
 VCP 的兩項改接與內建重複的退役不等這些工作，已於 2026-12-31 完成。
 
@@ -357,6 +372,8 @@ VCP 的兩項改接與內建重複的退役不等這些工作，已於 2026-12-3
 
 沒有採用的做法是整個場景存檔。要改回整檔存檔，在編輯器開啟場景存一次即可，代價是上述欄位。
 
+KFC 的改接比照同一做法（派工的主 session 同意同類情形沿用）：`Start.unity` 整檔存檔會另外重新序列化 23 個不相干的物件，`Loading.prefab` 3 個，提交裡只併回本次改接的區塊。
+
 腳本寫入接線時，事件目標型別要寫具體型別（`Yu5h1Lib.RepeaterObject, Yu5h1Lib.Common`）。寫成泛型基底時，匯出工具回報 `StaleTargetType`。
 
 核對結果：匯出工具的接線狀態統計與改接前相同，沒有遺失的引用；進入 Play Mode 後 15.00、30.05 秒各呼叫一次，停用 40 秒沒有呼叫，重新啟用後 15.00 秒呼叫。
@@ -381,8 +398,6 @@ VCP 的兩項改接與內建重複的退役不等這些工作，已於 2026-12-3
 
 | 使用點 | 原有行為 | 改接後的驗收條件 |
 |---|---|---|
-| KFC `Loading.prefab` 的讀取圖示 | 6 張圖每秒循環一圈，使用非縮放時間。停用後不再換圖，重新啟用時從第一張開始。 | 走原載入流程。`Time.timeScale = 0` 時 6 張圖依原順序循環，每圈 1 秒，連續多圈的總時間不逐漸拉長。停用後不再換圖，重新啟用時從第一張開始。原有的淡入淡出與載入事件不變。 |
-| KFC `Simple.unity` 與 `KfcSpriteFrameSample` | 檢查循環、手動指定影格、暫停與材質影格。 | 改寫後的腳本全數通過，`SetSprite(1)` 仍顯示第二張圖，材質影格的檢查維持通過。 |
 | MotionGen `test.unity`（要保留時） | 每輪 1 秒共三輪。前兩輪結束各觸發一次 `_Repeated`，第二輪結束時先觸發 `_FinalRepetition`，第三輪結束觸發 `_Completed`。 | 共跑三輪後停止。`_resolving` 觸發兩次，`_resolved` 在第二次時觸發一次。 |
 
 ### 已通過
@@ -393,6 +408,26 @@ VCP 的兩項改接與內建重複的退役不等這些工作，已於 2026-12-3
 | VCP `sequential` 請求的思考提示 | 2026-11-17：每秒計次並保留原顯示條件，請求結束後停止，下一次請求從零開始。2026-12-31 退役後重跑：每秒一次、`Stop()` 後不多跳、下一次請求從一開始（以正式場景的請求物件推進計時，沒有連線伺服器）。[驗證紀錄](file:///W:/UnityProject/Virtual-Chat-Partner/Documentation/ThinkingTimer-Validation.md) |
 | 三輪與事件順序、舊 `Wait` 的隔離 | 2026-11-17：[KFC 計時與 Tween 接線](Tween-Unity-Validation.md#kfc-計時與-tween-接線)。MotionGen 另以隔離驗證確認三輪、事件順序與舊 `Wait` 的隔離，原場景接線未改。2026-12-31 退役後以隔離測試重跑「Timer 加 Repeater 跑三輪」與舊 `Wait` 的隔離。 |
 | VCP `vcp_AudioClient.unity` 的 `characterplatform` | 2026-12-31：每滿 15 秒呼叫一次，停用時不呼叫，重新啟用後從頭計時 15 秒。退役後重跑結果相同。語音事件本身的啟用／停用沒有實際播放語音核對。 |
+| KFC `Loading.prefab` 的讀取圖示 | 2026-12-31：走 `UI_Manager.Loading` 的 `BeginLoad()`／`EndLoad()`，`Time.timeScale = 0` 下 `筆00` 至 `筆05` 依序循環、每格 0.167 秒，淡入淡出後停用，下一次顯示從 `筆00` 開始。連續 10 圈沒有累積偏移。第一次顯示時啟用當下的卡頓讓第一格停留約 0.6 秒。 |
+| KFC 流星與 `繪製提示1_結果` | 2026-12-31：連續 10 圈影格順序與原公式相同。換格時間與原公式的差：流星最多 0.009 秒、提示最多 0.015 秒，第 2 圈起固定，沒有累積。停用再啟用從第一張開始，與原版相同。見下表。 |
+| KFC `OldMan` | 2026-12-31：7 張依序循環，每張 1/7 秒。停用再啟用從第一張開始；原版是接著播。盤點沒有找到會停用它的接線，派工的主 session 接受這項差異。 |
+| KFC 齒輪按鈕 | 2026-12-31：`A001`、`A002` 各兩個實例，逐一叫用原本的 UnityEvent，`SetSprite(0/1)` 顯示對應影格。沒有走實際的按鈕觸發流程。 |
+| KFC `Simple.unity` 與 `KfcSpriteFrameSample` | 2026-12-31：改寫後的腳本全數通過。 |
+
+流星與 `繪製提示1_結果` 第一圈的換格時間（秒，批次模式每步 0.005 秒）：
+
+| 流星原公式 | 改接前 | 改接後 | 提示原公式 | 改接前 | 改接後 |
+|---|---|---|---|---|---|
+| 0.064 | 0.065 | 0.070 | 0.167 | 0.170 | 0.175 |
+| 0.182 | 0.185 | 0.190 | 0.500 | 0.505 | 0.510 |
+| 0.376 | 0.380 | 0.385 | 0.833 | 0.835 | 0.840 |
+| 0.677 | 0.680 | 0.685 | 1.167 | 1.170 | 1.175 |
+| 1.201 | 1.205 | 1.210 | 1.500 | 1.505 | 1.510 |
+| 2.007（下一圈） | 2.010 | 2.015 | 1.833 | 1.835 | 1.840 |
+| | | | 2.167 | 2.170 | 2.175 |
+| | | | 2.500 | 2.505 | 2.510 |
+| | | | 2.833 | 2.835 | 2.840 |
+| | | | 3.000（下一圈） | 3.005 | 3.015 |
 
 ### 進度、元件版 Repeater 與 Driver
 
@@ -421,7 +456,7 @@ VCP 的兩項改接與內建重複的退役不等這些工作，已於 2026-12-3
 3. KFC、VCP、蹦火編譯通過。蹦火的三支 Editor 工具仍能找到 `_Completed` 與 `timer.Duration`，`_Completed` 上的 Prefab 覆寫仍在。
 4. 已通過的使用點重跑一次，結果與上表相同。
 
-2026-12-31 結果：四項通過。Core 在兩個編輯器重跑隔離測試；KFC、VCP、蹦火與 `Unity2DActionGame` 批次編譯通過。蹦火的三支 Editor 工具以欄位名比對核對（`_Completed`、`timer` 與 `Duration` 沒有改名），沒有實際執行工具。
+2026-12-31 結果：四項通過。Core 在兩個編輯器重跑隔離測試；KFC、VCP、蹦火與 `Unity2DActionGame` 批次編譯通過。蹦火的三支 Editor 工具以欄位名比對核對（`_Completed`、`timer` 與 `Duration` 沒有改名），沒有實際執行工具。移除時鐘與刪除 `DOSpriteAnimation` 之後，同樣四個專案再次批次編譯通過。
 
 ## 尚未決定
 
