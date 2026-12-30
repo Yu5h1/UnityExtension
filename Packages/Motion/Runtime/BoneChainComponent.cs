@@ -64,6 +64,8 @@ namespace Yu5h1Lib
         public List<BoneChainNodeSetting> Nodes => _nodes;
         public List<SphereCollider> UnitySphereColliders => _unitySphereColliders;
         public List<CapsuleCollider> UnityCapsuleColliders => _unityCapsuleColliders;
+        public List<BoneChainSphereColliderConfig> CustomSphereColliders => _customSphereColliders;
+        public List<BoneChainCapsuleColliderConfig> CustomCapsuleColliders => _customCapsuleColliders;
 
         private void OnEnable()
         {
