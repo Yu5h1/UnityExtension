@@ -1,4 +1,4 @@
-// Selects a looping frame from a frame count, a frame rate, and elapsed seconds.
+// Selects a frame from a frame count and either elapsed seconds at a frame rate or progress from 0 to 1.
 using System;
 using UnityEngine;
 
@@ -18,6 +18,15 @@ namespace Yu5h1Lib
     {
         [Tooltip("Frames per second for the time-driven frame index.")]
         [SerializeField, Min(0f)] private float fps = 12f;
+
+        /// <summary>Returns the frame for progress from 0 to 1, holding the last frame at 1.</summary>
+        public static int ResolveProgress(int frameCount, float progress)
+        {
+            if (frameCount <= 0 || !(progress > 0f))
+                return 0;
+
+            return progress >= 1f ? frameCount - 1 : Mathf.Min((int)(progress * frameCount), frameCount - 1);
+        }
 
         /// <summary>Resolves a frame on Unity's shared scaled clock.</summary>
         public int Resolve(int frameCount)

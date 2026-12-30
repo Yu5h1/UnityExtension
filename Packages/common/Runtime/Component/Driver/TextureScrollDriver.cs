@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Yu5h1Lib
 {
     /// <summary>
-    /// Scrolls a texture offset continuously, driven by <see cref="Time.time"/>. Produces flowing surfaces
+    /// Scrolls a texture offset continuously over the time it is handed. Produces flowing surfaces
     /// such as water jets, waterfalls, conveyor belts and energy beams.
     /// <para>Continuous rather than frame-quantized, which is why this is the one driver holding no
     /// <see cref="FrameStepResolver"/>. Use <see cref="TextureSheetDriver"/> to step through discrete cells.</para>
@@ -16,12 +16,12 @@ namespace Yu5h1Lib
         [Tooltip("UV units scrolled per second. X scrolls along U, Y along V. Negative reverses direction.")]
         [SerializeField] private Vector2 speed = new Vector2(1f, 0f);
 
-        public override void Drive(IReadOnlyList<Material> materials)
+        public override void Drive(IReadOnlyList<Material> materials, float time)
         {
             if (materials == null)
                 return;
 
-            var scrolled = speed * Time.time;
+            var scrolled = speed * time;
             var offset = new Vector2(Mathf.Repeat(scrolled.x, 1f), Mathf.Repeat(scrolled.y, 1f));
 
             for (int i = 0; i < materials.Count; i++)

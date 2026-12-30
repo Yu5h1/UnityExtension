@@ -21,8 +21,12 @@ namespace Yu5h1Lib
 
         [SerializeField] private FrameStepResolver frameStep = new FrameStepResolver();
 
-        public override void Drive(IReadOnlyList<Material> materials)
-            => SetFrame(frameStep.Resolve(columns * rows, Timer.Scaled.time), materials);
+        public override void Drive(IReadOnlyList<Material> materials, float time)
+            => SetFrame(frameStep.Resolve(columns * rows, time), materials);
+
+        /// <summary>Selects the UV cell for progress from 0 to 1.</summary>
+        public void SetProgress(float progress, IReadOnlyList<Material> materials)
+            => SetFrame(FrameStepResolver.ResolveProgress(columns * rows, progress), materials);
 
         /// <summary>Selects the UV cell for the supplied frame, counting from the top left.</summary>
         public void SetFrame(int index, IReadOnlyList<Material> materials)

@@ -15,8 +15,12 @@ namespace Yu5h1Lib
 
         [SerializeField] private FrameStepResolver frameStep = new FrameStepResolver();
 
-        public override void Drive(IReadOnlyList<Material> materials)
-            => SetFrame(frameStep.Resolve(textures?.Length ?? 0, Timer.Scaled.time), materials);
+        public override void Drive(IReadOnlyList<Material> materials, float time)
+            => SetFrame(frameStep.Resolve(textures?.Length ?? 0, time), materials);
+
+        /// <summary>Writes the texture for progress from 0 to 1.</summary>
+        public void SetProgress(float progress, IReadOnlyList<Material> materials)
+            => SetFrame(FrameStepResolver.ResolveProgress(textures?.Length ?? 0, progress), materials);
 
         /// <summary>Writes the selected texture to the supplied materials.</summary>
         public void SetFrame(int index, IReadOnlyList<Material> materials)

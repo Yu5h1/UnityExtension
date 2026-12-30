@@ -77,6 +77,13 @@ namespace Yu5h1Lib
                 spriteRenderer.sprite = sprites[index];
         }
 
+        /// <summary>Displays the frame for progress from 0 to 1 and leaves timing to the caller.</summary>
+        public void SetProgress(float progress)
+        {
+            IsPlaying = false;
+            SetFrame(FrameStepResolver.ResolveProgress(sprites?.Length ?? 0, progress));
+        }
+
         /// <summary>Preserves the Sprite selection entry point used by scene events.</summary>
         public void SetSprite(int index) => SetFrame(index);
 

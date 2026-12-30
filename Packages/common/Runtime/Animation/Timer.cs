@@ -13,6 +13,7 @@ namespace Yu5h1Lib.Behaviours
         [SerializeField] private UnityEvent<CoreTimer> _Repeated = new UnityEvent<CoreTimer>();
         [SerializeField] private UnityEvent<CoreTimer> _FinalRepetition = new UnityEvent<CoreTimer>();
         [SerializeField] private UnityEvent<CoreTimer> _Completed = new UnityEvent<CoreTimer>();
+        [SerializeField] private UnityEvent<float> _Progressed = new UnityEvent<float>();
 
         private void Awake()
         {
@@ -23,6 +24,13 @@ namespace Yu5h1Lib.Behaviours
             if (!enabled)
                 enabled = true;
             timer.Start();
+        }
+        /// <summary>Starts the next run and keeps the time the previous run overshot. See <see cref="CoreTimer.Continue"/>.</summary>
+        public void Continue()
+        {
+            if (!enabled)
+                enabled = true;
+            timer.Continue();
         }
         private void OnEnable()
         {
@@ -36,7 +44,12 @@ namespace Yu5h1Lib.Behaviours
         {
        
         }
-        private void OnCompleted(CoreTimer t) => _Completed?.Invoke(t);
+        private void OnCompleted(CoreTimer t)
+        {
+            _Progressed?.Invoke(1f);
+            _Completed?.Invoke(t);
+        }
+        private void OnProgressed(CoreTimer t) => _Progressed?.Invoke(Mathf.Clamp01(t.normalized));
         private void OnRepeated(CoreTimer t) => _Repeated?.Invoke(t);
         private void OnFinalRepetition(CoreTimer t) => _FinalRepetition?.Invoke(t);
         
@@ -51,12 +64,14 @@ namespace Yu5h1Lib.Behaviours
             timer.Completed += OnCompleted;
             timer.Repeated += OnRepeated;
             timer.FinalRepetition += OnFinalRepetition;
+            timer.Update += OnProgressed;
         }
         public void Unregister()
         {
             timer.Completed -= OnCompleted;
             timer.Repeated -= OnRepeated;
             timer.FinalRepetition -= OnFinalRepetition;            
+            timer.Update -= OnProgressed;
         }
 
 

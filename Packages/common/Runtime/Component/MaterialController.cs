@@ -6,7 +6,8 @@ namespace Yu5h1Lib
 {
     /// <summary>
     /// Binds one or more material sources and works on them: writes properties on demand, and runs a
-    /// <see cref="MaterialDriver"/> over them every frame.
+    /// <see cref="MaterialDriver"/> over them. It supplies the time every frame until a frame or progress is
+    /// set from outside, after which the caller decides what is shown.
     /// <para>A source is anything presenting an <see cref="IReadOnlyList{T}"/> of materials — a
     /// <see cref="RendererAddon"/>, a <see cref="MaterialArrayObject"/>, or a future one. Because the
     /// supplier owns whatever it supplies, this component never creates or destroys a material and does not
@@ -22,8 +23,10 @@ namespace Yu5h1Lib
         [SerializeField, TypeRestriction(typeof(IReadOnlyList<Material>))]
         private List<Object> sources;
 
-        [Tooltip("Runs over every source each frame. Swap this asset to change the behavior.")]
+        [Tooltip("Runs over every source. Swap this asset to change the behavior.")]
         [SerializeField, Inline] private MaterialDriver driver;
+
+        private bool isSetExternally;
 
         public int Count
         {
@@ -85,22 +88,43 @@ namespace Yu5h1Lib
 
         private void Update()
         {
-            if (driver == null || sources == null)
+            if (isSetExternally || driver == null || sources == null)
                 return;
 
+            var time = Timer.Scaled.time;
             foreach (var source in sources)
                 if (source is IReadOnlyList<Material> materials)
-                    driver.Drive(materials);
+                    driver.Drive(materials, time);
         }
 
-        /// <summary>Swap the active driver at runtime.</summary>
-        public void SetDriver(MaterialDriver value) => driver = value;
+        /// <summary>Swap the active driver at runtime and return to automatic playback.</summary>
+        public void SetDriver(MaterialDriver value)
+        {
+            driver = value;
+            isSetExternally = false;
+        }
 
-        /// <summary>Displays a frame through the active frame driver without changing automatic playback.</summary>
+        /// <summary>Displays a frame through the active frame driver and stops automatic playback.</summary>
         public void SetFrame(int index)
         {
             if (driver != null && driver is IMaterialFrameDriver frameDriver)
+            {
+                isSetExternally = true;
                 frameDriver.SetFrame(index, this);
+            }
+        }
+
+        /// <summary>
+        ///   Displays the frame for progress from 0 to 1 through the active frame driver and stops automatic
+        ///   playback. A driver without frames, such as a continuous scroll, ignores it and keeps playing.
+        /// </summary>
+        public void SetProgress(float progress)
+        {
+            if (driver != null && driver is IMaterialFrameDriver frameDriver)
+            {
+                isSetExternally = true;
+                frameDriver.SetProgress(progress, this);
+            }
         }
 
         public void SetFloat(string propertyName, float value)
