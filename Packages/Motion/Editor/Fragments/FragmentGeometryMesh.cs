@@ -31,19 +31,23 @@ namespace Yu5h1Lib.EditorExtension
             private readonly Vector3[] normals;
             private readonly Vector4[] tangents;
             private readonly Color[] colors;
-            private readonly List<Vector4>[] uv = new List<Vector4>[6];
-            private readonly int[] dimensions = new int[6];
+            private readonly List<Vector4>[] uv;
+            private readonly int[] dimensions;
+            private readonly bool skinned;
             private readonly int[] indices;
             private readonly int slots;
 
-            internal Channels(Mesh mesh)
+            internal Channels(Mesh mesh, bool skinned)
             {
+                this.skinned = skinned;
+                uv = new List<Vector4>[skinned ? 6 : 8];
+                dimensions = new int[uv.Length];
                 normals = mesh.normals;
                 tangents = mesh.tangents;
                 colors = mesh.colors;
                 indices = mesh.triangles;
                 slots = mesh.subMeshCount;
-                if (mesh.HasVertexAttribute(VertexAttribute.TexCoord6) || mesh.HasVertexAttribute(VertexAttribute.TexCoord7))
+                if (skinned && (mesh.HasVertexAttribute(VertexAttribute.TexCoord6) || mesh.HasVertexAttribute(VertexAttribute.TexCoord7)))
                     throw new System.ArgumentException("UV6 and UV7 are reserved for the source triangle map. Move those channels before cutting.");
                 for (int i = 0; i < uv.Length; i++)
                 {
@@ -66,8 +70,8 @@ namespace Yu5h1Lib.EditorExtension
                     if (i == 0 || uv[i] != null) coords[i] = new List<Vector4>();
                 var tint = colors.Length > 0 ? new List<Color>() : null;
                 var basis = tangents.Length > 0 ? new List<Vector4>() : null;
-                var triangles = new List<int>();
-                var barycentrics = new List<Vector3>();
+                var triangles = skinned ? new List<int>() : null;
+                var barycentrics = skinned ? new List<Vector3>() : null;
                 var submeshes = new List<int>[slots + 1];
                 for (int slot = 0; slot <= slots; slot++) submeshes[slot] = new List<int>();
                 var center = solid.Box.center;
@@ -92,8 +96,8 @@ namespace Yu5h1Lib.EditorExtension
                             var point = sample.Position;
                             var weights = sample.Weights;
                             positions.Add(point - center);
-                            triangles.Add(sample.Triangle);
-                            barycentrics.Add(weights);
+                            triangles?.Add(sample.Triangle);
+                            barycentrics?.Add(weights);
                             int offset = sample.Triangle * 3;
                             int a = indices[offset], b = indices[offset + 1], c = indices[offset + 2];
                             if (interior)
@@ -164,7 +168,7 @@ namespace Yu5h1Lib.EditorExtension
                     mesh.subMeshCount = submeshes.Length;
                     for (int slot = 0; slot <= slots; slot++) mesh.SetTriangles(submeshes[slot], slot, false);
                     mesh.RecalculateBounds();
-                    return new Piece(mesh, center, triangles.ToArray(), barycentrics.ToArray(), exterior);
+                    return new Piece(mesh, center, triangles?.ToArray(), barycentrics?.ToArray(), exterior);
                 }
                 catch
                 {

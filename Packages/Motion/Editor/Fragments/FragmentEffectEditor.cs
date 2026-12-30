@@ -76,8 +76,9 @@ namespace Yu5h1Lib.EditorExtension
                 DrawProperty(Field("_unscaledUI"));
                 EditorGUILayout.HelpBox("UI motion uses local units per second. Hits use normalized image coordinates.", MessageType.Info);
             }
-            if (adapter?.Raw is SkinnedMeshRenderer skin && !EditorApplication.isPlayingOrWillChangePlaymode)
-                DrawGeometryCut(skin);
+            if (!EditorApplication.isPlayingOrWillChangePlaymode && adapter?.Raw is Renderer renderer &&
+                FragmentCutAuthoring.CanCut(renderer))
+                DrawGeometryCut(renderer);
             var groups = Field("_additionalGroups");
             EditorGUILayout.Space();
             EditorGUILayout.LabelField(groups.arraySize == 0 ? "Fragmentation" : "Primary group", EditorStyles.boldLabel);
@@ -351,11 +352,11 @@ namespace Yu5h1Lib.EditorExtension
             }
         }
 
-        private void DrawGeometryCut(SkinnedMeshRenderer skin)
+        private void DrawGeometryCut(Renderer renderer)
         {
             _cutExpanded = EditorGUILayout.Foldout(_cutExpanded, "Cut by Geometry", true);
             if (!_cutExpanded) return;
-            EditorGUILayout.HelpBox("Use a closed, readable skinned mesh. Each separate shell starts as a piece. Parallel cuts add pieces until the target is reached or exceeded.", MessageType.Info);
+            EditorGUILayout.HelpBox("Use a closed, readable mesh. Each separate shell starts as a piece. Parallel cuts add pieces until the target is reached or exceeded.", MessageType.Info);
             _pieceGoal = Mathf.Max(2, EditorGUILayout.IntField("Target Pieces", _pieceGoal));
             _interior = (Material)EditorGUILayout.ObjectField("Interior Material", _interior, typeof(Material), false);
             using var disabled = new EditorGUI.DisabledScope(!_interior || serializedObject.isEditingMultipleObjects);
@@ -367,7 +368,7 @@ namespace Yu5h1Lib.EditorExtension
                     "Replace groups", "Cancel")) return;
             try
             {
-                CutAndAssign(skin, _interior, _pieceGoal, "Assets");
+                CutAndAssign(renderer, _interior, _pieceGoal, "Assets");
                 _issue = null;
                 _cutExpanded = false;
                 Invalidate();
@@ -377,10 +378,10 @@ namespace Yu5h1Lib.EditorExtension
         }
 
         /// <summary>Persist both groups before changing references. Preserve any explicit adapter on the source.</summary>
-        internal void CutAndAssign(SkinnedMeshRenderer skin, Material interior, int count, string folder)
+        internal void CutAndAssign(Renderer renderer, Material interior, int count, string folder)
         {
             Restore();
-            var groups = FragmentCutAuthoring.Bake(skin, interior, count, folder);
+            var groups = FragmentCutAuthoring.Bake(renderer, interior, count, folder);
             Undo.RecordObject(targetObject, "Assign geometric fragment groups");
             targetObject.Data = groups[0].Data;
             targetObject.Motion = groups[0].Motion;

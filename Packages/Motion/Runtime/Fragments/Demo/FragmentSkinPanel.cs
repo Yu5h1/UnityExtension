@@ -1,3 +1,5 @@
+// Common framing and controls for the fragment demos. The character panel supplies the animation strip.
+using System;
 using UnityEngine;
 
 namespace Yu5h1Lib
@@ -8,6 +10,49 @@ namespace Yu5h1Lib
     {
         private FragmentSkinDemo demo;
         private string heading, subtitle;
+        private FragmentLabControls controls;
+
+        private void Awake()
+        {
+            demo = GetComponent<FragmentSkinDemo>();
+            int bones = GetComponent<SkinnedMeshRenderer>().bones.Length;
+            heading = gameObject.name.ToUpperInvariant() + "   /   Fragment lab";
+            subtitle = $"SKINNED MESH     /     {bones} BONES     /     2 GROUPS";
+            controls = new FragmentLabControls(demo.Select, demo.Strike, demo.Push, demo.Replay, demo.ResetCharacter, DrawAnimation);
+        }
+
+        private void LateUpdate() => controls.UpdateView(demo.IsBroken);
+
+        private void DrawAnimation(float x, float y)
+        {
+            if (controls.Button(x+14, y, 75, "Run", demo.ClipName == "Run")) demo.SelectClip("Run");
+            if (controls.Button(x+95, y, 80, "Strike", demo.ClipName == "Strike")) demo.SelectClip("Strike");
+            if (controls.Button(x+181, y, 88, demo.Paused ? "Resume" : "Pause", false, !demo.IsBroken))
+            {
+                if (demo.Paused) demo.Resume();
+                else demo.Freeze();
+            }
+            if (controls.Button(x+275, y, 65, "18%")) demo.SamplePose(.18f);
+            if (controls.Button(x+346, y, 65, "68%")) demo.SamplePose(.68f);
+        }
+
+        private void OnGUI()
+        {
+            if (!demo || !demo.ShowControls || !demo.Effect) return;
+            string state = demo.IsBroken ? "Released" : demo.Paused ? "Pinned" : "Playing";
+            controls.Draw(demo.Effect, demo.Mode, demo.IsBroken, demo.HasBothGroups(), demo.LastError,
+                heading, subtitle, $"{state}    {demo.Phase:P0}", demo.Phase);
+        }
+    }
+
+    /// <summary>Shared view and physics controls. Each sample owns its model or pose selector.</summary>
+    internal sealed class FragmentLabControls
+    {
+        private readonly Func<FragmentCrateMode, bool> select;
+        private readonly Func<bool> strike, replay;
+        private readonly Func<int> push;
+        private readonly Action reset;
+        private readonly Action<float, float> drawSelector;
         private Camera view;
         private Vector3 startPosition;
         private Quaternion startRotation;
@@ -19,25 +64,28 @@ namespace Yu5h1Lib
         private static readonly Color Amber = new(1f, .71f, .22f);
         private static readonly Color Muted = new(.66f, .77f, .85f);
 
-        private void Awake()
+        internal FragmentLabControls(Func<FragmentCrateMode, bool> select, Func<bool> strike, Func<int> push,
+            Func<bool> replay, Action reset, Action<float, float> drawSelector)
         {
-            demo = GetComponent<FragmentSkinDemo>();
-            int bones = GetComponent<SkinnedMeshRenderer>().bones.Length;
-            heading = gameObject.name.ToUpperInvariant() + "   /   Fragment lab";
-            subtitle = $"SKINNED MESH     /     {bones} BONES     /     2 GROUPS";
+            this.select = select;
+            this.strike = strike;
+            this.push = push;
+            this.replay = replay;
+            this.reset = reset;
+            this.drawSelector = drawSelector;
             view = Camera.main;
             if (!view) return;
             startPosition = view.transform.position;
             startRotation = view.transform.rotation;
         }
 
-        private void LateUpdate()
+        internal void UpdateView(bool broken)
         {
             if (!view) return;
             float dt = Time.deltaTime;
-            overview = Mathf.MoveTowards(overview, demo.IsBroken ? 1f : 0f, dt * (demo.IsBroken ? .95f : 3f));
+            overview = Mathf.MoveTowards(overview, broken ? 1f : 0f, dt * (broken ? .95f : 3f));
             float t = Mathf.SmoothStep(0f, 1f, overview);
-            view.fieldOfView = Mathf.Lerp(view.fieldOfView, demo.IsBroken ? 53f : 37f, 1f - Mathf.Exp(-6f * dt));
+            view.fieldOfView = Mathf.Lerp(view.fieldOfView, broken ? 53f : 37f, 1f - Mathf.Exp(-6f * dt));
             var high = new Vector3(3.85f, 5.35f, 3.25f);
             view.transform.SetPositionAndRotation(Vector3.Lerp(startPosition, high, t),
                 Quaternion.Slerp(startRotation, Quaternion.LookRotation(new Vector3(0, .3f, 0) - high), t));
@@ -62,7 +110,7 @@ namespace Yu5h1Lib
             GUI.Label(rect, content, style);
         }
 
-        private bool Button(float x, float y, float width, string label, bool selected = false, bool enabled = true, bool primary = false)
+        internal bool Button(float x, float y, float width, string label, bool selected = false, bool enabled = true, bool primary = false)
         {
             var rect = new Rect(x, y, width, 38);
             bool hover = enabled && rect.Contains(Event.current.mousePosition);
@@ -72,9 +120,9 @@ namespace Yu5h1Lib
             return enabled && GUI.Button(rect, GUIContent.none, GUIStyle.none);
         }
 
-        private void OnGUI()
+        internal void Draw(FragmentEffect effect, FragmentCrateMode mode, bool broken, bool complete, string error,
+            string heading, string subtitle, string state, float progress)
         {
-            if (!demo || !demo.ShowControls || !demo.Effect) return;
             small ??= Label(12, true);
             text ??= Label(15, false);
             command ??= Label(15, true, TextAnchor.MiddleCenter);
@@ -94,40 +142,30 @@ namespace Yu5h1Lib
                 Fill(new Rect(x, 20, 4, 68), Mint);
                 Caption(new Rect(x + 18, 27, 360, 30), heading, title, Color.white);
                 Caption(new Rect(x + 19, 57, 396, 20), subtitle, small, Muted);
-                if (Button(x + 446, 35, 124, "Rigidbody", demo.Mode == FragmentCrateMode.Rigidbody))
-                    demo.Select(FragmentCrateMode.Rigidbody);
-                if (Button(x + 576, 35, 182, "Physics Particles", demo.Mode == FragmentCrateMode.PhysicsParticles))
-                    demo.Select(FragmentCrateMode.PhysicsParticles);
-                if (Button(x + 764, 35, 120, "Hybrid", demo.Mode == FragmentCrateMode.Hybrid))
-                    demo.Select(FragmentCrateMode.Hybrid);
+                if (Button(x + 446, 35, 124, "Rigidbody", mode == FragmentCrateMode.Rigidbody))
+                    select(FragmentCrateMode.Rigidbody);
+                if (Button(x + 576, 35, 182, "Physics Particles", mode == FragmentCrateMode.PhysicsParticles))
+                    select(FragmentCrateMode.PhysicsParticles);
+                if (Button(x + 764, 35, 120, "Hybrid", mode == FragmentCrateMode.Hybrid))
+                    select(FragmentCrateMode.Hybrid);
                 Fill(new Rect(x, y, 900, 67), Navy);
-                Fill(new Rect(x, y, 900 * demo.Phase, 3), Mint);
-                if (Button(x+14, y+16, 75, "Run", demo.ClipName == "Run")) demo.SelectClip("Run");
-                if (Button(x+95, y+16, 80, "Strike", demo.ClipName == "Strike")) demo.SelectClip("Strike");
-                if (Button(x+181, y+16, 88, demo.Paused ? "Resume" : "Pause", false, !demo.IsBroken))
-                {
-                    if (demo.Paused) demo.Resume();
-                    else demo.Freeze();
-                }
-                if (Button(x+275, y+16, 65, "18%")) demo.SamplePose(.18f);
-                if (Button(x+346, y+16, 65, "68%")) demo.SamplePose(.68f);
-                if (Button(x+458, y+16, 120, "Break", false, !demo.IsBroken, true)) demo.Strike();
-                if (Button(x+584, y+16, 96, "Push", false, demo.IsBroken)) demo.Push();
-                if (Button(x+686, y+16, 97, "Replay")) demo.Replay();
-                if (Button(x+789, y+16, 97, "Reset")) demo.ResetCharacter();
-                string state = demo.IsBroken ? "Released" : demo.Paused ? "Pinned" : "Playing";
-                string groups = demo.Mode == FragmentCrateMode.Hybrid
-                    ? demo.Effect.Motion == FragmentMotion.PhysicsParticles ? "Particles   /   Rigidbody" : "Rigidbody   /   Particles"
-                    : demo.Mode == FragmentCrateMode.PhysicsParticles ? "Particles   /   Particles" : "Rigidbody   /   Rigidbody";
+                Fill(new Rect(x, y, 900 * progress, 3), Mint);
+                drawSelector(x, y + 16);
+                if (Button(x+458, y+16, 120, "Break", false, !broken, true)) strike();
+                if (Button(x+584, y+16, 96, "Push", false, broken)) push();
+                if (Button(x+686, y+16, 97, "Replay")) replay();
+                if (Button(x+789, y+16, 97, "Reset")) reset();
+                string groups = mode == FragmentCrateMode.Hybrid
+                    ? effect.Motion == FragmentMotion.PhysicsParticles ? "Particles   /   Rigidbody" : "Rigidbody   /   Particles"
+                    : mode == FragmentCrateMode.PhysicsParticles ? "Particles   /   Particles" : "Rigidbody   /   Rigidbody";
                 Fill(new Rect(x, 98, 228, 84), Navy);
-                Caption(new Rect(x+14, 104, 203, 22), $"{state}    {demo.Phase:P0}", command, Amber);
+                Caption(new Rect(x+14, 104, 203, 22), state, command, Amber);
                 Caption(new Rect(x+15, 128, 205, 21), groups, text, Color.white);
-                bool complete = demo.HasBothGroups();
                 string counts = complete
-                    ? $"{demo.Effect.Data.PieceCount} MAIN    +    {demo.Effect.AdditionalGroups[0].Data.PieceCount} DETAIL"
+                    ? $"{effect.Data.PieceCount} MAIN    +    {effect.AdditionalGroups[0].Data.PieceCount} DETAIL"
                     : "GROUP DATA MISSING";
                 Caption(new Rect(x+15, 152, 205, 21), counts, small, Muted);
-                string error = complete ? demo.LastError : "Rebuild the character sample to restore both groups.";
+                if (!complete) error = "Rebuild the sample to restore both groups.";
                 if (!string.IsNullOrEmpty(error))
                 {
                     Fill(new Rect(x, y - 55, 900, 55), Navy);

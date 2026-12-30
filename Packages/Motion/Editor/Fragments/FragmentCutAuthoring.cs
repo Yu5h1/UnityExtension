@@ -1,4 +1,4 @@
-// Bake one closed skin into two disjoint groups. Only after both groups persist may callers change their effect.
+// Both mesh sources share the two-group bake. Only after both groups persist may callers change their effect.
 using System;
 using System.IO;
 using UnityEditor;
@@ -7,20 +7,29 @@ using Object = UnityEngine.Object;
 
 namespace Yu5h1Lib.EditorExtension
 {
-    /// <summary>Editor-only geometric slicing of a readable, closed skinned mesh in its undeformed space.</summary>
+    /// <summary>Editor-only geometric slicing of a closed static or skinned mesh in source space.</summary>
     public static class FragmentCutAuthoring
     {
+        internal static bool CanCut(Renderer source) => source && source is MeshRenderer or SkinnedMeshRenderer;
+
+        /// <summary>Retains the original skinned authoring entry for existing callers.</summary>
+        public static FragmentGroupSettings[] Bake(SkinnedMeshRenderer skin, Material inside,
+            int targetPieces, string parent = "Assets") => Bake((Renderer)skin, inside, targetPieces, parent);
+
         /// <summary>
         ///   Save new mesh and prefab assets below an existing project folder. The first group holds the
         ///   larger half by bounding volume. The second contains details. Both start with native 3D physics.
         /// </summary>
-        public static FragmentGroupSettings[] Bake(SkinnedMeshRenderer skin, Material inside,
+        public static FragmentGroupSettings[] Bake(Renderer renderer, Material inside,
             int targetPieces, string parent = "Assets")
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
-                throw new InvalidOperationException("Exit Play mode to cut a character.");
-            if (!skin || !skin.sharedMesh || !skin.sharedMesh.isReadable)
-                throw new ArgumentException("Select a readable SkinnedMeshRenderer mesh.");
+                throw new InvalidOperationException("Exit Play mode to cut a mesh.");
+            if (!CanCut(renderer) || FragmentSourceResolver.Resolve(renderer) is not IFragmentSource adapter)
+                throw new ArgumentException("Select a MeshRenderer or SkinnedMeshRenderer.", nameof(renderer));
+            if (!adapter.Validate(out string error)) throw new ArgumentException(error, nameof(renderer));
+            if (adapter.Asset is not Mesh source || !source || !source.isReadable)
+                throw new ArgumentException("Enable Read/Write on the source mesh.", nameof(renderer));
             if (!inside || !inside.shader || !EditorUtility.IsPersistent(inside))
                 throw new ArgumentException("Choose a saved interior material.");
             if (targetPieces < 2) throw new ArgumentOutOfRangeException(nameof(targetPieces), "Use at least two pieces.");
@@ -28,28 +37,30 @@ namespace Yu5h1Lib.EditorExtension
                 Array.Exists(parent.Split('/'), x => x is "." or ".." || x.Length == 0 || x.Contains('\\')) ||
                 !AssetDatabase.IsValidFolder(parent))
                 throw new ArgumentException("Choose an existing folder under Assets.");
-            var source = skin.sharedMesh;
-            var materials = skin.sharedMaterials;
+            var materials = renderer.sharedMaterials;
             if (materials.Length != source.subMeshCount ||
                 Array.Exists(materials, x => !x || !x.shader || !EditorUtility.IsPersistent(x)))
                 throw new ArgumentException("Assign one saved exterior material per submesh.");
             Array.Resize(ref materials, materials.Length + 1);
             materials[^1] = inside;
 
-            var pieces = FragmentGeometry.Cut(source, targetPieces);
+            bool skinned = renderer is SkinnedMeshRenderer;
+            string folderName = skinned ? "Skin fragments" : "Mesh fragments";
+            var pieces = FragmentGeometry.Cut(source, targetPieces, skinned);
             GameObject large = null, detail = null;
             string guid = null;
             try
             {
                 if (pieces.Length < 2) throw new InvalidOperationException("The mesh produced fewer than two pieces.");
-                foreach (var p in pieces)
-                    FragmentSkinMap.WriteSourceMap(p.Mesh, p.SourceTriangles, p.Barycentrics, p.ExteriorVertexCount, true);
+                if (skinned)
+                    foreach (var p in pieces)
+                        FragmentSkinMap.WriteSourceMap(p.Mesh, p.SourceTriangles, p.Barycentrics, p.ExteriorVertexCount, true);
                 Array.Sort(pieces, (a, b) =>
                 {
                     int order = Volume(b.Mesh.bounds.size).CompareTo(Volume(a.Mesh.bounds.size));
                     return order != 0 ? order : string.CompareOrdinal(a.Mesh.name, b.Mesh.name);
                 });
-                guid = AssetDatabase.CreateFolder(parent, "Skin fragments");
+                guid = AssetDatabase.CreateFolder(parent, folderName);
                 string folder = AssetDatabase.GUIDToAssetPath(guid);
                 if (string.IsNullOrEmpty(guid) || !folder.StartsWith(parent + "/", StringComparison.Ordinal))
                     throw new IOException("Cannot create the fragment folder.");
@@ -68,12 +79,12 @@ namespace Yu5h1Lib.EditorExtension
                     filter.transform.localPosition = piece.Center;
                     filter.sharedMesh = mesh;
                     filter.gameObject.AddComponent<MeshRenderer>().sharedMaterials = materials;
-                    AttachBox(filter.gameObject, mesh.bounds.size);
+                    AttachBox(filter.gameObject, mesh.bounds.size, skinned);
                 }
                 return new[]
                 {
-                    SaveGroup(folder, skin, large, null),
-                    SaveGroup(folder, skin, detail, null)
+                    SaveGroup(folder, renderer, large, null),
+                    SaveGroup(folder, renderer, detail, null)
                 };
             }
             catch
@@ -81,7 +92,7 @@ namespace Yu5h1Lib.EditorExtension
                 if (!string.IsNullOrEmpty(guid))
                 {
                     var failed = AssetDatabase.GUIDToAssetPath(guid);
-                    if (failed.StartsWith(parent + "/Skin fragments", StringComparison.Ordinal) &&
+                    if (failed.StartsWith(parent + "/" + folderName, StringComparison.Ordinal) &&
                         AssetDatabase.AssetPathToGUID(failed) == guid)
                         AssetDatabase.DeleteAsset(failed);
                 }
@@ -96,7 +107,7 @@ namespace Yu5h1Lib.EditorExtension
             }
         }
 
-        internal static FragmentGroupSettings SaveGroup(string folder, SkinnedMeshRenderer skin,
+        internal static FragmentGroupSettings SaveGroup(string folder, Renderer renderer,
             GameObject group, FragmentParticleWorld world)
         {
             string path = $"{folder}/{group.name} input.prefab";
@@ -104,7 +115,7 @@ namespace Yu5h1Lib.EditorExtension
             if (!saved) throw new IOException($"Could not save {path}.");
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var input = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-            var data = FragmentBaker.Bake(skin, input, $"{folder}/{group.name} fragments.asset");
+            var data = FragmentBaker.Bake(renderer, input, $"{folder}/{group.name} fragments.asset");
             if (!data.Supports(FragmentMotion.Physics3D) || !data.Supports(FragmentMotion.PhysicsParticles))
                 throw new InvalidOperationException($"Both physics modes must support {group.name}.");
             return new FragmentGroupSettings
@@ -122,7 +133,11 @@ namespace Yu5h1Lib.EditorExtension
 
         private static float Volume(Vector3 size) => size.x * size.y * size.z;
 
-        private static void AttachBox(GameObject piece, Vector3 size)
+        /// <summary>
+        ///   Thin slices can rotate through the floor in one step. Bake speculative detection into the
+        ///   static mesh template so each native body restores it whenever the pool lends it out.
+        /// </summary>
+        private static void AttachBox(GameObject piece, Vector3 size, bool skinned)
         {
             int axis = size.x < size.y ? 0 : 1;
             if (size.z < size[axis]) axis = 2;
@@ -132,7 +147,9 @@ namespace Yu5h1Lib.EditorExtension
             var box = piece.AddComponent<BoxCollider>();
             box.center = Vector3.zero;
             box.size = size;
-            piece.AddComponent<Rigidbody>().mass = Mathf.Clamp(Volume(size) * 140f, .025f, 2.5f);
+            var body = piece.AddComponent<Rigidbody>();
+            body.mass = Mathf.Clamp(Volume(size) * 140f, .025f, 2.5f);
+            if (!skinned) body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
         }
     }
 }

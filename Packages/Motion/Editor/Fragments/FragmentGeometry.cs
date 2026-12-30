@@ -1,4 +1,4 @@
-// Split closed bind-space shells with parallel planes. Each fragment retains its original triangle samples.
+// Split closed shells with parallel planes. Skinned fragments also retain their original triangle samples.
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -12,13 +12,13 @@ namespace Yu5h1Lib.EditorExtension
         ///   Returns transient, centred meshes owned by the caller. Disconnected shells are separate pieces even if
         ///   that exceeds the requested count. One plane can also separate several limbs in the same operation.
         /// </summary>
-        internal static Piece[] Cut(Mesh source, int targetPieces)
+        internal static Piece[] Cut(Mesh source, int targetPieces, bool skinned = true)
         {
             if (!source || !source.isReadable || source.vertexCount == 0 || source.subMeshCount == 0)
                 throw new ArgumentException("Select a readable, non-empty source mesh.", nameof(source));
             if (targetPieces < 1) throw new ArgumentOutOfRangeException(nameof(targetPieces));
-            var parts = ClosedParts(ReadFaces(source), -1, source);
-            var channels = new Channels(source);
+            var parts = ClosedParts(ReadFaces(source), -1, skinned ? source : null);
+            var channels = new Channels(source, skinned);
             while (parts.Count < targetPieces)
             {
                 int largest = 0;

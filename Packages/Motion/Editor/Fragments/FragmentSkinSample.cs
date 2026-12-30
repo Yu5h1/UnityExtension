@@ -1,4 +1,4 @@
-// Create either character in an isolated scene, preserving the active scene and existing sample assets.
+// Create a fragment demo in an isolated scene, preserving the active scene and existing sample assets.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -14,99 +14,35 @@ namespace Yu5h1Lib.EditorExtension
     public static class FragmentSkinSample
     {
         [MenuItem("Tools/Yu5h1Lib/Fragments/Create Skinned Character Sample")]
-        private static void CreateFromMenu() => Open(false);
+        private static void CreateFromMenu() => FragmentSampleScene.Open("Fragment Character", Create);
 
         [MenuItem("Tools/Yu5h1Lib/Fragments/Create Weighted Character Sample")]
-        private static void CreateCutFromMenu() => Open(true);
-
-        private static void Open(bool cut)
-        {
-            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-            for (int i = 0; i < SceneManager.sceneCount; ++i)
-            {
-                var open = SceneManager.GetSceneAt(i);
-                if (open.path.IsEmpty() && (open.rootCount != 0 || open.isDirty || SceneManager.sceneCount > 1) &&
-                    (!EditorUtility.DisplayDialog("Save the open scene",
-                        "Save your untitled scene before creating the character sample.", "Save As…", "Cancel") ||
-                     !EditorSceneManager.SaveScene(open))) return;
-            }
-            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            var path = Create(AssetDatabase.GenerateUniqueAssetPath(cut ? "Assets/Weighted Character" : "Assets/Fragment Character"), cut);
-            EditorSceneManager.OpenScene(path);
-        }
+        private static void CreateCutFromMenu() => FragmentSampleScene.Open("Weighted Character", CreateWeighted);
 
         /// <summary>Save a new sample without replacing existing assets or changing the active saved scene.</summary>
-        public static string Create(string folder) => Create(folder, false);
+        public static string Create(string folder) =>
+            FragmentSampleScene.Create(folder, "Fragment Character", (path, world) =>
+                Configure(path, FragmentSkinCharacter.Create(path), world));
 
         /// <summary>Build a closed, multi-weight character with geometry cuts, two physics groups and an inside material.</summary>
-        public static string CreateWeighted(string folder) => Create(folder, true);
+        public static string CreateWeighted(string folder) =>
+            FragmentSampleScene.Create(folder, "Weighted Character", ConfigureCut);
 
-        private static string Create(string folder, bool cut)
+        private static void ConfigureCut(string folder, FragmentParticleWorld world)
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode)
-                throw new InvalidOperationException("Create the sample outside Play mode.");
-            var previous = SceneManager.GetActiveScene();
-            bool blank = SceneManager.sceneCount == 1 && previous.path.IsEmpty() &&
-                previous.rootCount == 0 && !previous.isDirty;
-            if (!blank)
-                for (int i = 0; i < SceneManager.sceneCount; ++i)
-                    if (SceneManager.GetSceneAt(i).path.IsEmpty())
-                        throw new InvalidOperationException("Save the untitled scene before creating the character.");
-            folder = folder?.Replace('\\', '/').TrimEnd('/');
-            if (folder == null || !folder.StartsWith("Assets/", StringComparison.Ordinal) ||
-                Array.Exists(folder.Split('/'), segment => segment is "." or ".." || segment.Length == 0))
-                throw new ArgumentException("Choose a new folder under Assets.", nameof(folder));
-            if (Directory.Exists(folder) || File.Exists(folder) || AssetDatabase.IsValidFolder(folder))
-                throw new IOException($"Choose a new folder. {folder} already exists.");
-            string parent = "Assets";
-            foreach (var part in folder.Substring(7).Split('/'))
+            var skin = FragmentCutCharacter.Create(folder);
+            var inside = FragmentSkinStage.Lit(folder, "Coral core", new Color(1f, .22f, .065f), null);
+            if (inside.HasProperty("_EmissionColor"))
             {
-                string next = $"{parent}/{part}";
-                if (!AssetDatabase.IsValidFolder(next) &&
-                    AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(parent, part)) != next)
-                    throw new IOException($"Could not create {next}.");
-                parent = next;
+                inside.EnableKeyword("_EMISSION");
+                inside.SetColor("_EmissionColor", new Color(.48f, .041f, .005f));
+                EditorUtility.SetDirty(inside);
+                AssetDatabase.SaveAssetIfDirty(inside);
             }
-
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,
-                blank ? NewSceneMode.Single : NewSceneMode.Additive);
-            try
-            {
-                if (SceneManager.GetActiveScene() != scene && !SceneManager.SetActiveScene(scene))
-                    throw new InvalidOperationException("Could not activate the character sample scene.");
-                var world = FragmentSkinStage.Create(folder);
-                var skin = cut ? FragmentCutCharacter.Create(folder) : FragmentSkinCharacter.Create(folder);
-                if (cut)
-                {
-                    var inside = FragmentSkinStage.Lit(folder, "Coral core", new Color(1f, .22f, .065f), null);
-                    if (inside.HasProperty("_EmissionColor"))
-                    {
-                        inside.EnableKeyword("_EMISSION");
-                        inside.SetColor("_EmissionColor", new Color(.48f, .041f, .005f));
-                        EditorUtility.SetDirty(inside);
-                        AssetDatabase.SaveAssetIfDirty(inside);
-                    }
-                    var groups = FragmentCutAuthoring.Bake(skin, inside, 24, folder);
-                    groups[1].Motion = FragmentMotion.PhysicsParticles;
-                    groups[1].ParticleWorld = world;
-                    ConfigureDemo(skin, world, groups[0], groups[1]);
-                }
-                else Configure(folder, skin, world);
-                string path = folder + (cut ? "/Weighted Character.unity" : "/Fragment Character.unity");
-                if (!EditorSceneManager.SaveScene(scene, path))
-                    throw new IOException($"Could not save {path}.");
-                return path;
-            }
-            finally
-            {
-                if (blank)
-                    EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                else
-                {
-                    SceneManager.SetActiveScene(previous);
-                    EditorSceneManager.CloseScene(scene, true);
-                }
-            }
+            var groups = FragmentCutAuthoring.Bake(skin, inside, 24, folder);
+            groups[1].Motion = FragmentMotion.PhysicsParticles;
+            groups[1].ParticleWorld = world;
+            ConfigureDemo(skin, world, groups[0], groups[1]);
         }
 
         private static void Configure(string folder, SkinnedMeshRenderer skin, FragmentParticleWorld world)
@@ -239,6 +175,78 @@ namespace Yu5h1Lib.EditorExtension
             }
             if (emitted != indices.Length || main.childCount == 0 || detail.childCount == 0)
                 throw new InvalidOperationException("The two groups must partition the entire character.");
+        }
+    }
+
+    /// <summary>Save one isolated sample and restore the original active scene.</summary>
+    internal static class FragmentSampleScene
+    {
+        internal static void Open(string name, Func<string, string> create)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+            for (int i = 0; i < SceneManager.sceneCount; ++i)
+            {
+                var open = SceneManager.GetSceneAt(i);
+                if (open.path.IsEmpty() && (open.rootCount != 0 || open.isDirty || SceneManager.sceneCount > 1) &&
+                    (!EditorUtility.DisplayDialog("Save the open scene",
+                        "Save your untitled scene before creating the fragment sample.", "Save As…", "Cancel") ||
+                     !EditorSceneManager.SaveScene(open))) return;
+            }
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            var path = create(AssetDatabase.GenerateUniqueAssetPath("Assets/" + name));
+            EditorSceneManager.OpenScene(path);
+        }
+
+        internal static string Create(string folder, string name, Action<string, FragmentParticleWorld> populate)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Create the sample outside Play mode.");
+            var previous = SceneManager.GetActiveScene();
+            bool blank = SceneManager.sceneCount == 1 && previous.path.IsEmpty() &&
+                previous.rootCount == 0 && !previous.isDirty;
+            if (!blank)
+                for (int i = 0; i < SceneManager.sceneCount; ++i)
+                    if (SceneManager.GetSceneAt(i).path.IsEmpty())
+                        throw new InvalidOperationException("Save the untitled scene before creating the fragment sample.");
+            folder = folder?.Replace('\\', '/').TrimEnd('/');
+            if (folder == null || !folder.StartsWith("Assets/", StringComparison.Ordinal) ||
+                Array.Exists(folder.Split('/'), segment => segment is "." or ".." || segment.Length == 0))
+                throw new ArgumentException("Choose a new folder under Assets.", nameof(folder));
+            if (Directory.Exists(folder) || File.Exists(folder) || AssetDatabase.IsValidFolder(folder))
+                throw new IOException($"Choose a new folder. {folder} already exists.");
+            string parent = "Assets";
+            foreach (var part in folder.Substring(7).Split('/'))
+            {
+                string next = $"{parent}/{part}";
+                if (!AssetDatabase.IsValidFolder(next) &&
+                    AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(parent, part)) != next)
+                    throw new IOException($"Could not create {next}.");
+                parent = next;
+            }
+
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,
+                blank ? NewSceneMode.Single : NewSceneMode.Additive);
+            try
+            {
+                if (SceneManager.GetActiveScene() != scene && !SceneManager.SetActiveScene(scene))
+                    throw new InvalidOperationException("Could not activate the fragment sample scene.");
+                var world = FragmentSkinStage.Create(folder);
+                populate(folder, world);
+                string path = $"{folder}/{name}.unity";
+                if (!EditorSceneManager.SaveScene(scene, path))
+                    throw new IOException($"Could not save {path}.");
+                return path;
+            }
+            finally
+            {
+                if (blank)
+                    EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                else
+                {
+                    SceneManager.SetActiveScene(previous);
+                    EditorSceneManager.CloseScene(scene, true);
+                }
+            }
         }
     }
 }

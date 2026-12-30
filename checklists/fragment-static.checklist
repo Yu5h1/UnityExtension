@@ -1,0 +1,45 @@
+# 共用網格切割與靜態展示
+
+Current round: `Packages/Motion/Documentation/FragmentStaticPerformance.md#驗證結果`.
+Needs: unity-editor
+
+使用者核准 A～F 共用幾何切割、封口與內部材質，保留單一元件多組、手動預切及舊版資產。以 UnityExtension 19c4eb5 與 KFC 0a0a723 為基準。A～C 由 Editor 整合，D 為靜態展示，E 為量測，F 含回歸及交付。三組交叉審查已通過。主端獨占隔離測試與發布。
+
+- [x] **1. A～C 共用 Editor 切割與製作**
+  Outcome: MeshRenderer 與 SkinnedMeshRenderer 共用 Inspector、切割、封口、內面材質與群組。靜態資料不負擔蒙皮對應。
+  Checks:
+    - [x] **輸入、資產與失敗復原**
+      - Action: 在 Motion 編輯測試核對雙材質、封口面積、UV6 和 UV7、重開、預覽、錯誤來源與失敗後接線。驗證舊版蒙皮入口。
+      - Expect: 靜態外表保有原 UV，蒙皮保留來源對應限制。錯誤輸入保留既有資產、接線與群組。
+      - Observed: 初測會留下空白場景修改標記。未命名場景不能直接使用 Additive 做下一次建置。
+      - Resolved: 依空白、已儲存和未命名場景分別隔離測試並檢查修改狀態。靜態外表面積 16、24 與兩側封口總面積 8 符合測試模型。UV6、UV7 插值、蒙皮限制、失敗回滾與重切通過。
+
+- [x] **2. D 靜態展示**
+  Depends on: 1.
+  Outcome: 以同一個 FragmentEffect 切換封閉帶蓋陶罐和不規則石塊，各模型的兩組片由共用流程產生。
+  Checks:
+    - [x] **重開與切換**
+      - Action: 產生並重開場景，檢查兩組資料、實際片數及材質。打碎時來回切換兩模型。
+      - Expect: 每次切回指定的網格和內面，無上一組的活動碎片。兩模型均能再擊破。
+      - Observed: EditMode 透過 SendMessage 直接呼叫 Awake 觸發 Unity 的 ShouldRunBehaviour 斷言。
+      - Resolved: 重新開啟後直接驗證序列化資料，切換行為在 Player 實測。兩模型皆 8＋8 片，陶罐 2,100 個封口三角形、玄武岩 660 個，Vessel、Basalt、Vessel 切換通過。
+
+- [x] **3. E 三模式量測**
+  Depends on: 2.
+  Outcome: 兩模型在 Rigidbody、Physics Particles 和 Hybrid 的運動、回收及成本可比較。
+  Checks:
+    - [x] **靜態重用與效能**
+      - Action: 三次輪換首個模式。驗證模板、位移、追加推力、池內網格及物件、GPU 步進與讀回，另取畫面。
+      - Expect: 六組各有 1,080 個一般幀及 300 個重播幀。無蒙皮取樣或姿勢重配，重播同一模式可重用，回收後活動數為零。
+      - Observed: 陶罐第 2 片在原生與混合模式的第 36 步中心低於地板 1.894 mm，超過 1 mm 門檻。
+      - Resolved: 單獨對照證實新切割靜態模板使用 ContinuousSpeculative 即可，無需展示腳本覆寫碰撞。三種模式每組皆 16 片移動、再次受力與重借，活動殘留、取樣和重配皆為 0。三次啟動總計 8,280 幀，另做一組複測。
+
+- [x] **4. F 相容性與交付**
+  Depends on: 1, 2, 3.
+  Outcome: 舊版角色、木箱手動預切與單一元件接線保持相容。驗收入口可重現。
+  Checks:
+    - [x] **回歸與交叉驗收**
+      - Action: 兩版 Unity 編譯，執行相關 EditMode、PlayMode，載入先前產生的 Vector 資產驗證動畫，檢查 KFC 文件和 Motion 量測記錄。
+      - Expect: 既有測試、舊資料與手動預切通過。文件標明入口、數據、模型與物理限制。
+      - Observed: 原木箱 14＋32 與 Vector 12＋12 資產於更新前後皆為版本 1，主組沒有過期。舊木箱三種模式皆有 46 片接受推力及回收，Vector 192 次動畫擊破最大誤差 0.000137 mm。
+      - Resolved: 兩版編譯通過，Unity 6000.6.0f1 EditMode 213/213，PlayMode 28/28。交叉審查確認模板與實例設定、重用、讀回及材質。詳細結果見本輪驗收文件。
