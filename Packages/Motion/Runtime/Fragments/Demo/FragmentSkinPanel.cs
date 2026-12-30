@@ -7,6 +7,7 @@ namespace Yu5h1Lib
     public sealed class FragmentSkinPanel : MonoBehaviour
     {
         private FragmentSkinDemo demo;
+        private string heading, subtitle;
         private Camera view;
         private Vector3 startPosition;
         private Quaternion startRotation;
@@ -21,6 +22,9 @@ namespace Yu5h1Lib
         private void Awake()
         {
             demo = GetComponent<FragmentSkinDemo>();
+            int bones = GetComponent<SkinnedMeshRenderer>().bones.Length;
+            heading = gameObject.name.ToUpperInvariant() + "   /   Fragment lab";
+            subtitle = $"SKINNED MESH     /     {bones} BONES     /     2 GROUPS";
             view = Camera.main;
             if (!view) return;
             startPosition = view.transform.position;
@@ -88,8 +92,8 @@ namespace Yu5h1Lib
                 float y = h - 87;
                 Fill(new Rect(x, 20, 900, 68), Navy);
                 Fill(new Rect(x, 20, 4, 68), Mint);
-                Caption(new Rect(x + 18, 27, 360, 30), "RELAY   /   Fragment lab", title, Color.white);
-                Caption(new Rect(x + 19, 57, 396, 20), "SKINNED MESH     /     62 BONES     /     2 GROUPS", small, Muted);
+                Caption(new Rect(x + 18, 27, 360, 30), heading, title, Color.white);
+                Caption(new Rect(x + 19, 57, 396, 20), subtitle, small, Muted);
                 if (Button(x + 446, 35, 124, "Rigidbody", demo.Mode == FragmentCrateMode.Rigidbody))
                     demo.Select(FragmentCrateMode.Rigidbody);
                 if (Button(x + 576, 35, 182, "Physics Particles", demo.Mode == FragmentCrateMode.PhysicsParticles))
@@ -112,8 +116,9 @@ namespace Yu5h1Lib
                 if (Button(x+686, y+16, 97, "Replay")) demo.Replay();
                 if (Button(x+789, y+16, 97, "Reset")) demo.ResetCharacter();
                 string state = demo.IsBroken ? "Released" : demo.Paused ? "Pinned" : "Playing";
-                string groups = demo.Mode == FragmentCrateMode.Hybrid ? "Rigidbody   /   Particles" :
-                    demo.Mode == FragmentCrateMode.PhysicsParticles ? "Particles   /   Particles" : "Rigidbody   /   Rigidbody";
+                string groups = demo.Mode == FragmentCrateMode.Hybrid
+                    ? demo.Effect.Motion == FragmentMotion.PhysicsParticles ? "Particles   /   Rigidbody" : "Rigidbody   /   Particles"
+                    : demo.Mode == FragmentCrateMode.PhysicsParticles ? "Particles   /   Particles" : "Rigidbody   /   Rigidbody";
                 Fill(new Rect(x, 98, 228, 84), Navy);
                 Caption(new Rect(x+14, 104, 203, 22), $"{state}    {demo.Phase:P0}", command, Amber);
                 Caption(new Rect(x+15, 128, 205, 21), groups, text, Color.white);

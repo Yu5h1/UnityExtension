@@ -1,4 +1,4 @@
-// Generate the character's two physical groups from its rigidly weighted skin in bind space.
+// Create either character in an isolated scene, preserving the active scene and existing sample assets.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -14,7 +14,12 @@ namespace Yu5h1Lib.EditorExtension
     public static class FragmentSkinSample
     {
         [MenuItem("Tools/Yu5h1Lib/Fragments/Create Skinned Character Sample")]
-        private static void CreateFromMenu()
+        private static void CreateFromMenu() => Open(false);
+
+        [MenuItem("Tools/Yu5h1Lib/Fragments/Create Weighted Character Sample")]
+        private static void CreateCutFromMenu() => Open(true);
+
+        private static void Open(bool cut)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
             for (int i = 0; i < SceneManager.sceneCount; ++i)
@@ -26,12 +31,17 @@ namespace Yu5h1Lib.EditorExtension
                      !EditorSceneManager.SaveScene(open))) return;
             }
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            var path = Create(AssetDatabase.GenerateUniqueAssetPath("Assets/Fragment Character"));
+            var path = Create(AssetDatabase.GenerateUniqueAssetPath(cut ? "Assets/Weighted Character" : "Assets/Fragment Character"), cut);
             EditorSceneManager.OpenScene(path);
         }
 
         /// <summary>Save a new sample without replacing existing assets or changing the active saved scene.</summary>
-        public static string Create(string folder)
+        public static string Create(string folder) => Create(folder, false);
+
+        /// <summary>Build a closed, multi-weight character with geometry cuts, two physics groups and an inside material.</summary>
+        public static string CreateWeighted(string folder) => Create(folder, true);
+
+        private static string Create(string folder, bool cut)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("Create the sample outside Play mode.");
@@ -65,9 +75,24 @@ namespace Yu5h1Lib.EditorExtension
                 if (SceneManager.GetActiveScene() != scene && !SceneManager.SetActiveScene(scene))
                     throw new InvalidOperationException("Could not activate the character sample scene.");
                 var world = FragmentSkinStage.Create(folder);
-                var skin = FragmentSkinCharacter.Create(folder);
-                Configure(folder, skin, world);
-                string path = folder + "/Fragment Character.unity";
+                var skin = cut ? FragmentCutCharacter.Create(folder) : FragmentSkinCharacter.Create(folder);
+                if (cut)
+                {
+                    var inside = FragmentSkinStage.Lit(folder, "Coral core", new Color(1f, .22f, .065f), null);
+                    if (inside.HasProperty("_EmissionColor"))
+                    {
+                        inside.EnableKeyword("_EMISSION");
+                        inside.SetColor("_EmissionColor", new Color(.48f, .041f, .005f));
+                        EditorUtility.SetDirty(inside);
+                        AssetDatabase.SaveAssetIfDirty(inside);
+                    }
+                    var groups = FragmentCutAuthoring.Bake(skin, inside, 24, folder);
+                    groups[1].Motion = FragmentMotion.PhysicsParticles;
+                    groups[1].ParticleWorld = world;
+                    ConfigureDemo(skin, world, groups[0], groups[1]);
+                }
+                else Configure(folder, skin, world);
+                string path = folder + (cut ? "/Weighted Character.unity" : "/Fragment Character.unity");
                 if (!EditorSceneManager.SaveScene(scene, path))
                     throw new IOException($"Could not save {path}.");
                 return path;
@@ -91,20 +116,9 @@ namespace Yu5h1Lib.EditorExtension
             try
             {
                 Split(folder, skin, main.transform, detail.transform);
-                var body = Bake(folder, skin, main, world);
-                var small = Bake(folder, skin, detail, world);
-                var effect = skin.gameObject.AddComponent<FragmentEffect>();
-                effect.Configure(skin, body.Data, FragmentMotion.Physics3D);
-                effect.PiecesRoot = body.PiecesRoot;
-                effect.ParticleWorld = world;
-                effect.Hold = true;
-                effect.Speed = 3.4f;
-                effect.Spin = 320f;
-                effect.Direction = new Vector3(0.04f, 0.55f, -0.1f);
-                effect.SetPool(1, 1, 1, body.Data.PieceCount + small.Data.PieceCount);
-                effect.AdditionalGroups = new[] { small };
-                var demo = skin.gameObject.AddComponent<FragmentSkinDemo>();
-                demo.gameObject.AddComponent<FragmentSkinPanel>();
+                var body = FragmentCutAuthoring.SaveGroup(folder, skin, main, world);
+                var small = FragmentCutAuthoring.SaveGroup(folder, skin, detail, world);
+                ConfigureDemo(skin, world, body, small);
             }
             finally
             {
@@ -113,28 +127,21 @@ namespace Yu5h1Lib.EditorExtension
             }
         }
 
-        private static FragmentGroupSettings Bake(string folder, SkinnedMeshRenderer skin,
-            GameObject group, FragmentParticleWorld world)
+        private static void ConfigureDemo(SkinnedMeshRenderer skin, FragmentParticleWorld world,
+            FragmentGroupSettings body, FragmentGroupSettings small)
         {
-            string path = $"{folder}/{group.name} input.prefab";
-            PrefabUtility.SaveAsPrefabAsset(group, path, out bool saved);
-            if (!saved) throw new IOException($"Could not save {path}.");
-            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-            var input = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-            var data = FragmentBaker.Bake(skin, input, $"{folder}/{group.name} fragments.asset");
-            if (!data.Supports(FragmentMotion.Physics3D) || !data.Supports(FragmentMotion.PhysicsParticles))
-                throw new InvalidOperationException($"Both physics modes must support {group.name}.");
-            return new FragmentGroupSettings
-            {
-                Name = group.name,
-                PiecesRoot = input,
-                Data = data,
-                Motion = FragmentMotion.PhysicsParticles,
-                ParticleWorld = world,
-                Prewarm = 1,
-                Retained = 1,
-                Capacity = 1
-            };
+            var effect = skin.gameObject.AddComponent<FragmentEffect>();
+            effect.Configure(skin, body.Data, FragmentMotion.Physics3D);
+            effect.PiecesRoot = body.PiecesRoot;
+            effect.ParticleWorld = world;
+            effect.Hold = true;
+            effect.Speed = 3.4f;
+            effect.Spin = 320f;
+            effect.Direction = new Vector3(0.04f, 0.55f, -0.1f);
+            effect.SetPool(1, 1, 1, body.Data.PieceCount + small.Data.PieceCount);
+            effect.AdditionalGroups = new[] { small };
+            var demo = skin.gameObject.AddComponent<FragmentSkinDemo>();
+            demo.gameObject.AddComponent<FragmentSkinPanel>();
         }
 
         /// <summary>Every triangle belongs to exactly one bone. Keep the source winding, normals and texture seams.</summary>

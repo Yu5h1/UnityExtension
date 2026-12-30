@@ -50,9 +50,25 @@
 
 ## 蒙皮模型
 
+**[Vector 多骨角色與切面驗收](FragmentCutPerformance.md)** 使用幾何切割。**Tools → Yu5h1Lib → Fragments → Create Weighted Character Sample** → **Play**。按 **Break** 檢查橘色切面。原有 Relay 展示逐骨拆分，兩個場景共用動畫取樣、物理群組與回收流程。
+
 先試玩 [Relay 角色與三模式驗收](FragmentSkinPerformance.md)。儲存目前場景 → **Tools → Yu5h1Lib → Fragments → Create Skinned Character Sample** → **Play**。角色以 Hybrid 跑步。**Strike** 切換到出拳動畫，**Break** 才會打散角色。選 **18%** 或 **68%** 可以固定擊破姿勢，**Replay** 會重用同一個姿勢。切換模式後再選一次相同百分比，方便比較。
 
 ### 製作自己的角色
+
+#### 自動切割封閉模型
+
+1. 退出 Play Mode，選擇帶有 `FragmentEffect` 的物件 → **Source** 指定可讀的 SkinnedMeshRenderer。使用一個已儲存的三角網格，每個 submesh 各指定一個已儲存的外表材質。
+2. 展開 **Cut by Geometry** → **Target Pieces** 輸入目標片數（初始為 24）→ **Interior Material** 指定切面材質，建議先用不透明的對比色。
+3. 按 **Cut and Bake Two Groups**。如已有配置，確認後只替換元件上的群組與必要的物理預算。生成器把網格、預切 prefab 和烘焙資料存進 Assets 下新建的 Skin fragments 資料夾，保留舊資產、來源、事件與粒子世界。取消或切割失敗會保留原接線。
+4. 檢查 **Primary group** 和附加組。切片依局部包圍盒體積排序，較大的一半在主組，兩組預設都用 **Physics 3D**。要做 Hybrid，在附加組選 **Physics Particles** 並指定同場景的 **Particle World**。要用全粒子，兩組都切換並指定同一個世界，確認容量足夠。
+5. **Preview → Assembled** 比對外表。再進入 Play Mode，讓動畫先更新才命中，檢查內面、接縫與回收。自訂角色需由遊戲觸發播放及隱藏來源，範例的按鈕只屬於展示場景。
+
+自動切割先按位置配對每條邊，分離封閉體。每個閉體起算一片，沿原始最長軸做平行切割，達到目標即停止。一次切割可能分開多條肢體，實際數量可能多於目標。原本獨立的小物件可以沒有切面。最後一個材質槽留給封口，未切到時保持空槽。編輯來源網格或需要更換切面材質時請重新切割。
+
+使用前先修正開口、反向、非流形或重合的面。焊接處位置須相同，骨骼權重與 Blend Shape 位移須一致。無法安全封口的巢狀洞或交叉輪廓會拒絕切割。保留外表材質、法線、切線、頂點色及 2 至 4 分量的 UV0～5。額外 UV 採插值，沒有重新展開光照貼圖。UV6、UV7 保留給來源對應。每片用單一置中盒近似碰撞範圍。
+
+#### 手動提供預切組
 
 1. 在 **Source** 指定 SkinnedMeshRenderer。來源要有骨權重或 Blend Shapes，烘焙時使用可讀的三角網格。要用骨骼動畫的當前姿勢，請讓動畫先更新。
 2. 依未變形的網格製作 **Pieces Root**。每片是直接子物件，使用可讀的 MeshFilter 與 MeshRenderer，保留材質和 UV。切點須在原三角面上。各組分配不同三角面，避免重複。先把鏡射和非單位縮放烘進幾何。
@@ -60,7 +76,7 @@
 4. 逐組 **Bake…**，選擇 **Motion** → **Preview → Assembled**。檢查接縫，改變骨骼姿勢後再次按 **Assembled**。原始模型、碰撞盒或切片改動後，以 **Rebuild…** 更新。舊版純網格資料可繼續播程序動畫，需要物理時再補齊代理並重烘。
 5. 在 Play Mode 切換兩種姿勢，分別命中。每次命中只取樣一次，同一場各組沿用這次的姿勢。兩個實例可以共用資料，各自更新借出的網格。需要隱藏角色時，在 `TryPlay` 的提交動作中停用來源。
 
-新切點使用原三角形的重心座標插值。完全重疊且位置、UV、法線都相同的面可能對到不同骨權重，請分開這些面。擊破後各片保持當下形狀，脫離骨骼。Rigidbody 會依當前姿勢調整盒子方向和大小。Physics Particles 重用四點配置，每軸尺寸變化容許 5% 加浮點誤差。超出時請拆小或改用 Rigidbody。必選組失敗會回收已借出的片並保留角色，原因見 `LastError`。
+新切點使用原三角形的重心座標插值。手動預切若完全重疊且位置、UV、法線都相同，可能對到不同骨權重，請分開這些面。擊破後各片保持當下形狀，脫離骨骼。Rigidbody 依當前姿勢調整盒子方向和大小。Physics Particles 在每軸尺寸變化 5% 加浮點誤差內重用四點配置。自動切割會啟用 `fitParticleProxy`，超出時在啟動前重配。舊版固定配置若超限，請拆小或改用 Rigidbody。必選組失敗時會回收已借出的片並保留角色，原因見 `LastError`。
 
 ## UI 圖像
 

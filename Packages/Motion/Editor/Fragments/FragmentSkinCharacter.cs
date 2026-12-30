@@ -39,6 +39,12 @@ namespace Yu5h1Lib.EditorExtension
             skin.sharedMaterial = Suit.Material(folder);
             skin.localBounds = new Bounds(Vector3.up, new Vector3(3, 3, 3));
             skin.updateWhenOffscreen = true;
+            AddClips(reader, folder, skin, bones);
+            return skin;
+        }
+
+        internal static void AddClips(BinaryReader reader, string folder, SkinnedMeshRenderer skin, Transform[] bones)
+        {
             var player = skin.gameObject.AddComponent<UnityEngine.Animation>();
             player.playAutomatically = false;
             foreach (string name in new[] { "Run", "Strike" })
@@ -48,11 +54,10 @@ namespace Yu5h1Lib.EditorExtension
                 player.AddClip(clip, name);
                 if (!player.clip) player.clip = clip;
             }
-            return skin;
         }
 
         // Reflect X from glTF into Unity; the winding and quaternion axes must change too.
-        private static Vector3 ReadVector(BinaryReader reader) =>
+        internal static Vector3 ReadVector(BinaryReader reader) =>
             new Vector3(-reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
 
         private static AnimationClip Clip(BinaryReader reader, string name, Transform[] bones, Transform root)

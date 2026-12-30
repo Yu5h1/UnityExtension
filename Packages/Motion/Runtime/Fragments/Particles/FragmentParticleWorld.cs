@@ -1,5 +1,6 @@
 // One stage-local Motion solver shares its floor, impulse upload and asynchronous pose readback across pools.
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -43,6 +44,8 @@ namespace Yu5h1Lib
         private FragmentParticleBody[] bodies;
         private FragmentImpulse[] inputs;
         private PoseRequest[] requests;
+        private ParticleEntityRequest[] refit;
+        private List<ParticleEntity> replacements;
 
         public int Capacity => bodies?.Length ?? capacity;
         public BoxCollider Floor => floor;
@@ -55,6 +58,8 @@ namespace Yu5h1Lib
         public int ActiveCount => solver ? solver.ActiveParticleCount / FragmentParticleBody.Members : 0;
         public int StepCount => solver ? solver.StepCount : 0;
         public int ReadbackStep { get; private set; }
+        /// <summary>Number of parked four-point layouts replaced after a skin changed size.</summary>
+        public int RefitCount { get; private set; }
         public string LastError { get; private set; }
         public bool Ready => !failed && isActiveAndEnabled && solver && solver.isActiveAndEnabled &&
             floor && floor.enabled && !floor.isTrigger && floor.gameObject.activeInHierarchy &&
@@ -195,6 +200,29 @@ namespace Yu5h1Lib
 
         internal void Forget(int group) => bodies[group] = null;
         internal void InvalidateInputs() => dirty = true;
+
+        /// <summary>
+        ///   Validate while the old slot still exists. A parked slot releases exactly four particles
+        ///   and one rigid group, so the replacement fits even at capacity. A failed allocation
+        ///   invalidates the lease and the normal stage rollback discards it before commit.
+        /// </summary>
+        internal bool TryRefit(FragmentParticleBody body, Vector3 size, float mass, ref ParticleEntity entity, out string error)
+        {
+            error = "Only an intact, parked fragment can change its particle layout.";
+            if (!body.Intact || body.Active || bodies[body.Group] != body) return false;
+            refit ??= new[] { new ParticleEntityRequest() };
+            if (!FragmentParticleBody.Layout(refit[0], size, mass, out error)) return false;
+            replacements ??= new List<ParticleEntity>(1);
+            replacements.Clear();
+            Forget(body.Group);
+            entity.Release();
+            if (solver.Allocate(refit, replacements, ParticleAllocationMode.AllOrNothing, out error) != 1)
+                return false;
+            entity = replacements[0];
+            bodies[entity.RigidGroups.start] = body;
+            ++RefitCount;
+            return true;
+        }
 
         ParticleExtensionStage IParticleExtension.Stage => ParticleExtensionStage.PostStep;
         ParticleExtensionWrites IParticleExtension.Writes => ParticleExtensionWrites.Velocities;

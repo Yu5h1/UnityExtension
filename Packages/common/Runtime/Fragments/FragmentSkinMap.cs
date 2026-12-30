@@ -1,12 +1,13 @@
 // Bind-space correspondence is baked once. Neither a renderer nor its animated pose belongs to the asset.
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Yu5h1Lib
 {
     /// <summary>Maps each pre-cut vertex to a triangle and barycentric weights on the undeformed source.</summary>
     [Serializable]
-    public sealed class FragmentSkinMap
+    public sealed partial class FragmentSkinMap
     {
         internal const string MotionError =
             "Use bare meshes for Procedural skin fragments, or give every piece unit scale, a dynamic Rigidbody and a single centered solid BoxCollider for 3D physics.";
@@ -17,7 +18,7 @@ namespace Yu5h1Lib
             public int A, B, C;
             public Vector3 Weights;
 
-            internal Vector3 Read(System.Collections.Generic.List<Vector3> values) =>
+            internal Vector3 Read(List<Vector3> values) =>
                 values[A] * Weights.x + values[B] * Weights.y + values[C] * Weights.z;
         }
 
@@ -25,6 +26,8 @@ namespace Yu5h1Lib
         private struct Piece
         {
             public Sample[] Vertices;
+            public int ExteriorCount;
+            public bool FitParticleProxy;
         }
 
         /// <summary>
@@ -82,9 +85,12 @@ namespace Yu5h1Lib
         [SerializeField] private int _vertexCount;
         [SerializeField] private Piece[] _pieces;
         [SerializeField] private Frame[] _frames;
-        [NonSerialized] private System.Collections.Generic.List<Collider> shapes;
+        [NonSerialized] private List<Collider> shapes;
+        [NonSerialized] private List<Material> slots;
 
         internal Sample[] Samples(int index) => _pieces[index].Vertices;
+        internal int ExteriorCount(int index) => _pieces[index].ExteriorCount;
+        internal bool FitsParticleProxy(int index) => _pieces[index].FitParticleProxy;
         internal Frame? PhysicalFrame(int index) => _frames is { Length: > 0 } ? _frames[index] : null;
         internal static bool SupportsMotion(FragmentMotion motion, bool physical) =>
             motion == FragmentMotion.Procedural ||
@@ -112,7 +118,20 @@ namespace Yu5h1Lib
                 var mesh = map.PieceMesh(piece, physical);
                 if (!mesh)
                     throw new ArgumentException($"Skin piece '{piece.name}' needs a readable, non-empty MeshFilter and MeshRenderer. " + MotionError);
-                map._pieces[i].Vertices = surface.Project(piece, mesh);
+                var triangles = new List<int>();
+                var weights = new List<Vector3>();
+                if (TryReadSourceMap(mesh, triangles, weights, out int exterior, out bool fit))
+                {
+                    if (!map.HasMaterials(piece, mesh, source))
+                        throw new ArgumentException($"Skin piece '{piece.name}' needs all source material slots and a final cut slot.");
+                    map._pieces[i] = new Piece
+                    {
+                        Vertices = surface.Bind(source, piece, mesh, triangles, weights, exterior),
+                        ExteriorCount = exterior,
+                        FitParticleProxy = fit
+                    };
+                }
+                else map._pieces[i].Vertices = surface.Project(piece, mesh);
                 if (physical) map._frames[i] = Frame.Create(mesh, piece.name);
             }
             return map;
@@ -129,8 +148,10 @@ namespace Yu5h1Lib
                 return false;
             for (int i = 0; i < _pieces.Length; ++i)
             {
-                var mesh = PieceMesh(template.transform.GetChild(i), physical);
+                var child = template.transform.GetChild(i);
+                var mesh = PieceMesh(child, physical);
                 if (!mesh || _pieces[i].Vertices?.Length != mesh.vertexCount) return false;
+                if (_pieces[i].ExteriorCount > 0 && !HasMaterials(child, mesh, source)) return false;
             }
             error = null;
             return true;
@@ -144,7 +165,7 @@ namespace Yu5h1Lib
             if (piece.TryGetComponent<Rigidbody>(out var body) != physical) return null;
             if (physical)
             {
-                shapes ??= new System.Collections.Generic.List<Collider>(1);
+                shapes ??= new List<Collider>(1);
                 piece.GetComponents(shapes);
                 var shape = shapes.Count == 1 ? shapes[0] : null;
                 shapes.Clear();
@@ -159,7 +180,7 @@ namespace Yu5h1Lib
         }
 
         /// <summary>Searches only points in each triangle's axis interval. UV and normal resolve split vertices.</summary>
-        private sealed class Surface
+        private sealed partial class Surface
         {
             private readonly Vector3[] vertices, normals;
             private readonly Vector2[] uv;

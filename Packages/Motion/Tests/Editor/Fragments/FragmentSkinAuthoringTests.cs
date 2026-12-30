@@ -1,5 +1,6 @@
 // Authoring evidence covers persistent correspondence, pose-independent fingerprints and failed rebakes.
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -108,6 +109,64 @@ namespace Yu5h1Lib.Tests
             Assert.IsTrue(FragmentBaker.IsStale(data, skin, root, out _));
             Assert.AreEqual(version + 1, FragmentBaker.Bake(skin, root, Path).Version);
             Assert.IsFalse(FragmentBaker.IsStale(data, skin, root, out reason), reason);
+        }
+
+        [Test]
+        public void SourceMapPreservesMaterialSlotsAndRejectsDamagedRebakes()
+        {
+            var faces = new List<int>();
+            var weights = new List<Vector3>();
+            Assert.IsFalse(FragmentSkinMap.TryReadSourceMap(cut, faces, weights, out _, out _));
+            var source = skin.sharedMesh;
+            source.subMeshCount = 2;
+            source.SetTriangles(new[] { 0, 1, 2 }, 1);
+            EditorUtility.SetDirty(source);
+            AssetDatabase.SaveAssetIfDirty(source);
+            var material = skin.sharedMaterial;
+            var cap = new Material(material);
+            AssetDatabase.CreateAsset(cap, folder + "/Cap.mat");
+            skin.sharedMaterials = new[] { material, material };
+            var renderer = root.GetComponentInChildren<MeshRenderer>(true);
+            renderer.sharedMaterials = new[] { material, material, cap };
+            cut.subMeshCount = 3;
+            cut.SetTriangles(Array.Empty<int>(), 0);
+            cut.SetTriangles(new[] { 0, 1, 2 }, 1);
+            cut.SetTriangles(Array.Empty<int>(), 2);
+            var ids = new[] { 1, 1, 1 };
+            var bary = new[] { Vector3.right, new Vector3(0.5f, 0.5f, 0f), Vector3.forward };
+            FragmentSkinMap.WriteSourceMap(cut, ids, bary, 3, true);
+            Assert.Throws<ArgumentException>(() => FragmentSkinMap.WriteSourceMap(cut, ids, bary, 3));
+            int version = FragmentBaker.Bake(skin, root, Path).Version;
+            AssetDatabase.ImportAsset(Path, ImportAssetOptions.ForceSynchronousImport);
+            var data = AssetDatabase.LoadAssetAtPath<FragmentData>(Path);
+            var template = data.Template;
+            var baked = template.GetComponentInChildren<MeshFilter>(true).sharedMesh;
+            Assert.IsTrue(FragmentSkinMap.TryReadSourceMap(baked, faces, weights, out int count, out bool fit));
+            Assert.IsTrue(fit);
+            Assert.AreEqual(3, count);
+            CollectionAssert.AreEqual(ids, faces);
+            CollectionAssert.AreEqual(bary, weights);
+            CollectionAssert.AreEqual(renderer.sharedMaterials, template.GetComponentInChildren<MeshRenderer>(true).sharedMaterials);
+            Assert.IsFalse(FragmentBaker.IsStale(data, skin, root, out string reason), reason);
+            renderer.sharedMaterials = new[] { material, material };
+            Assert.IsTrue(FragmentBaker.IsStale(data, skin, root, out _));
+            Assert.Throws<ArgumentException>(() => FragmentBaker.Bake(skin, root, Path));
+            renderer.sharedMaterials = new[] { material, material, cap };
+            var markers = new List<Vector4>();
+            cut.GetUVs(6, markers);
+            var wrong = markers[0];
+            wrong.x = 0;
+            markers[0] = wrong;
+            cut.SetUVs(6, markers);
+            Assert.IsTrue(FragmentBaker.IsStale(data, skin, root, out _));
+            var issue = Assert.Throws<ArgumentException>(() => FragmentBaker.Bake(skin, root, Path));
+            StringAssert.Contains("material slot", issue.Message);
+            cut.SetUVs(7, Array.Empty<Vector4>());
+            Assert.Throws<ArgumentException>(() => FragmentSkinMap.TryReadSourceMap(cut, faces, weights, out _, out _));
+            Assert.Throws<ArgumentException>(() => FragmentBaker.Bake(skin, root, Path));
+            Assert.AreSame(template, data.Template);
+            Assert.AreEqual(version, data.Version);
+            Assert.IsTrue(data.Supports(FragmentMotion.Procedural));
         }
 
         [Test]

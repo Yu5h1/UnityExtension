@@ -11,7 +11,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace Yu5h1Lib
 {
-    /// <summary>Pass -fragmentSkinBenchmark new.csv, optionally -fragmentFirst 0|1|2 and -fragmentSkinShots.</summary>
+    /// <summary>Pass -fragmentSkinBenchmark new.csv, -fragmentSkinCuts for the cut skin, optionally -fragmentFirst 0|1|2 and -fragmentSkinShots.</summary>
     public sealed class FragmentSkinBenchmark : MonoBehaviour
     {
         private const float Step = 0.02f;
@@ -24,7 +24,8 @@ namespace Yu5h1Lib
         private readonly Timing[] samples = new Timing[Runs * Frames + Bursts];
         private string path;
         private int first, errors, rendered;
-        private bool shots;
+        private bool shots, cuts;
+        private FragmentSkinCutProof cut;
         private StreamWriter log, proof;
         private Mesh snapshot;
         private FragmentSkinDemo demo;
@@ -59,6 +60,7 @@ namespace Yu5h1Lib
             runner.path = args[flag + 1];
             runner.first = first;
             runner.shots = Array.IndexOf(args, "-fragmentSkinShots") >= 0;
+            runner.cuts = Array.IndexOf(args, "-fragmentSkinCuts") >= 0;
             DelayPrewarm(SceneManager.GetActiveScene(), LoadSceneMode.Single);
             SceneManager.sceneLoaded += DelayPrewarm;
         }
@@ -125,7 +127,8 @@ namespace Yu5h1Lib
             snapshot = new Mesh();
             log.WriteLine("mode,phase,run,frame,wall_ms,launch_ms,skin_ms,pose_lag_steps,first_mode");
             proof.WriteLine("mode,phase,primary,secondary,gpu,vertices,triangles,animation_m,phase_delta_m,match_mm," +
-                "warm_ms,first_ms,first_skin_ms,moved,raised,min_center_y_m,steps,readback,active,first_mode");
+                "warm_ms,first_ms,first_skin_ms,moved,raised,min_center_y_m,steps,readback,active,first_mode" +
+                (cuts ? FragmentSkinCutProof.Header : ""));
             Debug.Log($"[SkinBench] {Application.unityVersion} {SystemInfo.processorType} {SystemInfo.graphicsDeviceName} " +
                 $"{SystemInfo.graphicsDeviceType} {Screen.width}x{Screen.height} fixed={Step} first={first}");
             for (int i = 0; i < 6; ++i)
@@ -152,7 +155,6 @@ namespace Yu5h1Lib
                 while (timing.MoveNext()) yield return timing.Current;
                 Check(errors == 0, "Error during timing.");
             }
-            // Exercise the actual startup and switches on the same live instance, outside timing.
             SceneManager.sceneLoaded -= DelayPrewarm;
             yield return SceneManager.LoadSceneAsync(0);
             yield return null;
@@ -163,6 +165,9 @@ namespace Yu5h1Lib
                 demo.Effect.GetAvailableCount(0) == 1 && demo.Effect.GetAvailableCount(1) == 1, "Hybrid startup failed.");
             effect = demo.Effect;
             world = effect.ParticleWorld;
+            if (cuts) cut = new FragmentSkinCutProof(demo);
+            int minor = effect.AdditionalGroups[0].Data.PieceCount;
+            Check(effect.Data.PieceCount + minor == total, "Changed group sizes after startup.");
             foreach (var mode in new[] { FragmentCrateMode.Hybrid, FragmentCrateMode.Rigidbody,
                 FragmentCrateMode.PhysicsParticles, FragmentCrateMode.Hybrid })
             {
@@ -173,11 +178,12 @@ namespace Yu5h1Lib
                 for (int frame = 0; frame < 11; frame++) yield return null;
                 var live = Capture();
                 Check(Distance(start, live) > .01f, "No visible Strike motion.");
+                cut?.CheckMotion(start, live);
                 int count = effect.SkinCaptureCount;
                 Check(demo.Strike(), demo.LastError);
                 Check(effect.SkinCaptureCount == count + 1 && demo.Playback.ActiveGroupCount == 2 &&
                     world.ActiveCount == (mode == FragmentCrateMode.Rigidbody ? 0 :
-                        mode == FragmentCrateMode.Hybrid ? 32 : total), "Wrong live Strike routing.");
+                        mode == FragmentCrateMode.Hybrid ? minor : total), "Wrong live Strike routing.");
                 Debug.Log($"[SkinBench] Strike {mode} error_mm={Geometry(live) * 1000f:F6}");
                 for (int frame = 0; frame < 9; frame++) yield return null;
                 Shot("Strike." + mode + "." + count);
@@ -185,6 +191,42 @@ namespace Yu5h1Lib
             }
             demo.ResetCharacter();
             Check(!demo.IsBroken && demo.Source.enabled && world.ActiveCount == 0, "Switch cleanup failed.");
+            if (cuts)
+            {
+                var sweep = SweepClips(minor);
+                while (sweep.MoveNext()) yield return sweep.Current;
+            }
+        }
+
+        /// <summary>Sample full animation cycles after timing, including rapid GPU returns between adjacent poses.</summary>
+        private IEnumerator SweepClips(int minor)
+        {
+            const int samples = 32;
+            demo.ShowControls = false;
+            foreach (var mode in new[] { FragmentCrateMode.Rigidbody, FragmentCrateMode.PhysicsParticles, FragmentCrateMode.Hybrid })
+            {
+                Check(demo.Select(mode), demo.LastError);
+                int expected = mode == FragmentCrateMode.Rigidbody ? 0 : mode == FragmentCrateMode.Hybrid ? minor : total;
+                foreach (var name in new[] { "Run", "Strike" })
+                {
+                    Check(demo.SelectClip(name), demo.LastError);
+                    float peak = 0f;
+                    for (int i = 0; i < samples; i++)
+                    {
+                        Check(demo.SamplePose((float)i / samples), demo.LastError);
+                        var posed = Capture();
+                        int count = effect.SkinCaptureCount;
+                        Check(demo.Strike(), $"{name} {mode} {i}: {demo.LastError}");
+                        Check(effect.SkinCaptureCount == count + 1 && demo.Playback.PieceCount == total &&
+                            world.ActiveCount == expected && !demo.Source.enabled, "Incomplete pose sweep hit.");
+                        peak = Mathf.Max(peak, Geometry(posed));
+                        yield return null;
+                        demo.ResetCharacter();
+                        Check(world.ActiveCount == 0 && demo.Source.enabled, "Pose sweep leaked bodies.");
+                    }
+                    Debug.Log($"[SkinBench] Sweep {name} {mode} hits={samples} error_mm={peak * 1000f:F6}");
+                }
+            }
         }
 
         private IEnumerator Verify(FragmentCrateMode mode, int pose, bool firstScene)
@@ -196,7 +238,8 @@ namespace Yu5h1Lib
             int major = effect.Data.PieceCount, minor = effect.AdditionalGroups[0].Data.PieceCount;
             total = major + minor;
             gpu = mode == FragmentCrateMode.Rigidbody ? 0 : mode == FragmentCrateMode.Hybrid ? minor : total;
-            Check(major > 0 && minor > 0 && total == 47 && demo.Source.bones.Length >= 46, "Expected the 47-piece rig.");
+            Check(major > 0 && minor > 0 && world.Capacity >= total, "Both groups must fit the particle world.");
+            if (!cuts) Check(major == 15 && minor == 32 && demo.Source.bones.Length >= 46, "Expected the 47-piece rig.");
             Check(effect.Motion == (gpu == total ? FragmentMotion.PhysicsParticles : FragmentMotion.Physics3D) &&
                 effect.AdditionalGroups[0].Motion == (gpu > 0 ? FragmentMotion.PhysicsParticles : FragmentMotion.Physics3D),
                 "Incorrect physics routing.");
@@ -205,6 +248,7 @@ namespace Yu5h1Lib
             Check(demo.PrepareComparison(), demo.LastError);
             double warm = Elapsed(start);
             Check(world.ActiveCount == 0 && world.ReservedCount == gpu && world.Ready == (gpu > 0), "Prewarm capacity mismatch.");
+            if (cuts) cut = new FragmentSkinCutProof(demo);
             if (firstScene && shots)
             {
                 demo.ShowControls = true;
@@ -221,6 +265,7 @@ namespace Yu5h1Lib
             Vector3[] live = Capture();
             float animation = Distance(before, live);
             Check(animation > 0.01f, "No visible animation on the live character.");
+            cut?.CheckMotion(before, live);
             int captures = effect.SkinCaptureCount;
             start = Stopwatch.GetTimestamp();
             Check(demo.Strike(), demo.LastError);
@@ -288,13 +333,13 @@ namespace Yu5h1Lib
                     Vector3 p = body.isKinematic ? body.transform.position : body.position;
                     Check(float.IsFinite(p.sqrMagnitude) && p.y >= floor.max.y - .001f && p.x >= floor.min.x &&
                         p.x <= floor.max.x && p.z >= floor.min.z && p.z <= floor.max.z,
-                        $"Fragment {i} escaped the stage at {frame}, position {p:F6}.");
+                        $"Fragment {i} ({body.name}) escaped the stage at {frame}, position {p:F6}, floor minimum Y={floor.max.y - .001f:F6}.");
                     minY = Mathf.Min(minY, p.y);
                     if (frame == 15)
                     {
                         float distance = Vector3.Distance(origin[i], p);
                         if (distance > .01f) ++moved;
-                        else Debug.Log($"[SkinBench] Check {body.name} movement {distance:F6}m at step 15.");
+                        else Debug.Log($"[SkinBench] {body.name} movement {distance:F6}m <= 0.01m at step 15.");
                     }
                     if (frame == Rest) atRest[i] = p.y;
                     else if (frame > Rest) lift[i] = Mathf.Max(lift[i], p.y - atRest[i]);
@@ -306,19 +351,58 @@ namespace Yu5h1Lib
                     Check(demo.Push() == total, "Missing second impulse.");
                 }
             }
-            foreach (float rise in lift) if (rise > 0.02f) ++raised;
+            for (int i = 0; i < total; ++i)
+                if (lift[i] > 0.02f) ++raised;
+                else Debug.Log($"[SkinBench] {pieces[i].name} rise {lift[i]:F6}m <= 0.02m after push.");
             Check(moved == total && raised == total, $"{mode} phase={phase} moved={moved} raised={raised} of {total}.");
             Shot(name + ".push");
             yield return null;
             Return();
+            int steps = world.StepCount - from, readback = world.ReadbackStep;
+            if (cuts)
+            {
+                var alternating = Alternate(pose);
+                while (alternating.MoveNext()) yield return alternating.Current;
+            }
             proof.WriteLine(string.Format(Format,
                 "{0},{1:F2},{2},{3},{4},{5},{6},{7:F6},{8:F6},{9:F6},{10:F6},{11:F6},{12:F6},{13},{14},{15:F6},{16},{17},{18},{19}",
                 mode, phase, major, minor, gpu, frozen.Length, snapshot.triangles.Length / 3, animation, phaseDelta,
-                error * 1000f, warm, firstHit, firstSkin, moved, raised, minY, world.StepCount - from, world.ReadbackStep,
-                world.ActiveCount, first));
+                error * 1000f, warm, firstHit, firstSkin, moved, raised, minY, steps, readback,
+                world.ActiveCount, first) + (cuts ? cut.Report() : ""));
             proof.Flush();
             Debug.Log($"[SkinBench] {name} primary={major} secondary={minor} gpu={gpu} animation={animation:F5}m " +
                 $"delta={phaseDelta:F5}m match={error * 1000f:F6}mm moved={moved} raised={raised} minY={minY:G6}m");
+        }
+
+        /// <summary>Keep one pool across pose changes. Flush the preceding GPU result after renting the next generation.</summary>
+        private IEnumerator Alternate(int pose)
+        {
+            const int hits = 12;
+            for (int i = 0; i < hits; ++i)
+            {
+                if (i > 0) Return();
+                float phase = Phases[(pose + i + 1) % 2];
+                Check(demo.SamplePose(phase), demo.LastError);
+                var expected = Capture();
+                int before = world.RefitCount, captures = effect.SkinCaptureCount, step = world.StepCount;
+                long start = Stopwatch.GetTimestamp();
+                bool ok = demo.Strike();
+                double ms = Elapsed(start);
+                Check(ok, demo.LastError);
+                Activated(captures);
+                if (gpu > 0) AsyncGPUReadback.WaitAllRequests();
+                cut.RecordTransition(world.RefitCount - before, ms, expected, gpu);
+                yield return null;
+                if (gpu == 0) continue;
+                Check(world.Ready && world.StepCount == step + 1, "Missing GPU step on pose change.");
+                if (i == hits - 1)
+                {
+                    AsyncGPUReadback.WaitAllRequests();
+                    Check(world.ReadbackStep == world.StepCount, "Missing GPU result after pose changes.");
+                    cut.CheckReadback();
+                }
+            }
+            Return();
         }
 
         private void Shot(string suffix)
@@ -361,6 +445,7 @@ namespace Yu5h1Lib
         /// <summary>Match oriented triangles one-to-one against a separate BakeMesh, including duplicate seam vertices.</summary>
         private float Geometry(Vector3[] expected)
         {
+            if (cuts) return cut.Verify(expected);
             var faces = snapshot.triangles;
             var used = new bool[faces.Length / 3];
             int count = 0;

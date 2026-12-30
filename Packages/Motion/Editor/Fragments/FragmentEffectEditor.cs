@@ -18,6 +18,9 @@ namespace Yu5h1Lib.EditorExtension
         private string _validation;
         private bool _checkInputs = true;
         private GameObject _chooseFrom;
+        private int _pieceGoal = 24;
+        private Material _interior;
+        private bool _cutExpanded;
         private readonly Dictionary<string, Vector2Int> _grids = new();
 
         private void OnEnable()
@@ -73,8 +76,8 @@ namespace Yu5h1Lib.EditorExtension
                 DrawProperty(Field("_unscaledUI"));
                 EditorGUILayout.HelpBox("UI motion uses local units per second. Hits use normalized image coordinates.", MessageType.Info);
             }
-            if (adapter?.Raw is SkinnedMeshRenderer)
-                EditorGUILayout.HelpBox("Bake readable meshes in the rest pose. Use a centered BoxCollider and dynamic Rigidbody on each unit-scale piece for physics. Four-point particles require a thin axis and nearly rigid pieces.", MessageType.Info);
+            if (adapter?.Raw is SkinnedMeshRenderer skin && !EditorApplication.isPlayingOrWillChangePlaymode)
+                DrawGeometryCut(skin);
             var groups = Field("_additionalGroups");
             EditorGUILayout.Space();
             EditorGUILayout.LabelField(groups.arraySize == 0 ? "Fragmentation" : "Primary group", EditorStyles.boldLabel);
@@ -346,6 +349,51 @@ namespace Yu5h1Lib.EditorExtension
                     if (GUILayout.Button("Clear…"))
                         Clear(data);
             }
+        }
+
+        private void DrawGeometryCut(SkinnedMeshRenderer skin)
+        {
+            _cutExpanded = EditorGUILayout.Foldout(_cutExpanded, "Cut by Geometry", true);
+            if (!_cutExpanded) return;
+            EditorGUILayout.HelpBox("Use a closed, readable skinned mesh. Each separate shell starts as a piece. Parallel cuts add pieces until the target is reached or exceeded.", MessageType.Info);
+            _pieceGoal = Mathf.Max(2, EditorGUILayout.IntField("Target Pieces", _pieceGoal));
+            _interior = (Material)EditorGUILayout.ObjectField("Interior Material", _interior, typeof(Material), false);
+            using var disabled = new EditorGUI.DisabledScope(!_interior || serializedObject.isEditingMultipleObjects);
+            if (!GUILayout.Button("Cut and Bake Two Groups")) return;
+            serializedObject.ApplyModifiedProperties();
+            if ((targetObject.Data || targetObject.PiecesRoot || targetObject.AdditionalGroups.Length != 0) &&
+                !EditorUtility.DisplayDialog("Replace fragment groups?",
+                    "Use two new Rigidbody groups on this effect. Existing assets will remain on disk.",
+                    "Replace groups", "Cancel")) return;
+            try
+            {
+                CutAndAssign(skin, _interior, _pieceGoal, "Assets");
+                _issue = null;
+                _cutExpanded = false;
+                Invalidate();
+                EditorGUIUtility.PingObject(targetObject.Data);
+            }
+            catch (Exception e) { _issue = e.Message; }
+        }
+
+        /// <summary>Persist both groups before changing references. Preserve any explicit adapter on the source.</summary>
+        internal void CutAndAssign(SkinnedMeshRenderer skin, Material interior, int count, string folder)
+        {
+            Restore();
+            var groups = FragmentCutAuthoring.Bake(skin, interior, count, folder);
+            Undo.RecordObject(targetObject, "Assign geometric fragment groups");
+            targetObject.Data = groups[0].Data;
+            targetObject.Motion = groups[0].Motion;
+            targetObject.PiecesRoot = groups[0].PiecesRoot;
+            groups[1].ParticleWorld = targetObject.ParticleWorld;
+            targetObject.AdditionalGroups = new[] { groups[1] };
+            serializedObject.Update();
+            var budget = Field("_bodyBudget");
+            budget.intValue = Math.Max(budget.intValue, groups[0].Data.PieceCount + groups[1].Data.PieceCount);
+            serializedObject.ApplyModifiedProperties();
+            if (PrefabUtility.IsPartOfPrefabInstance(targetObject))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(targetObject);
+            EditorUtility.SetDirty(targetObject);
         }
 
         private void DrawSource()

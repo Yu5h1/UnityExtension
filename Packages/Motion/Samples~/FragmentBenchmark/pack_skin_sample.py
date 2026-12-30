@@ -24,7 +24,7 @@ class Fixture:
         if "sparse" in a or "byteStride" in v or v["buffer"] != 0:
             raise ValueError("Only tightly packed accessors are supported")
         start = v.get("byteOffset", 0) + a.get("byteOffset", 0)
-        fmt = "<" + {"SCALAR": "", "VEC3": "3", "VEC4": "4"}[a["type"]]
+        fmt = "<" + {"SCALAR": "", "VEC3": "3", "VEC4": "4", "MAT4": "16"}[a["type"]]
         fmt += {5121: "B", 5123: "H", 5125: "I", 5126: "f"}[a["componentType"]]
         return list(struct.iter_unpack(fmt, self.bin[start:start + a["count"] * struct.calcsize(fmt)]))
 
@@ -63,9 +63,14 @@ def pack(out, motion):
     write("i", len(indices))
     for i, in indices:
         write("H", i)
+    clips(write, motion, [nodes[i]["name"] for i in rig])
+
+
+def clips(write, motion, names):
     for filename in ("run.glb", "attack-light.glb"):
         source = Fixture(motion / filename)
-        if [n["name"] for n in source.nodes] != [nodes[i]["name"] for i in rig]:
+        tracks = [names.index(n["name"]) for n in source.nodes]
+        if tracks[0] != 0 or len(set(tracks)) != len(tracks):
             raise ValueError(filename)
         animation, = source.doc["animations"]
         channels = [c for c in animation["channels"] if c["target"]["node"] != 0]  # In place
@@ -77,7 +82,7 @@ def pack(out, motion):
             times = source.values(sampler["input"])
             keys = source.values(sampler["output"])
             size = {"rotation": 4, "translation": 3}[channel["target"]["path"]]
-            write("BBi", channel["target"]["node"], size, len(times))
+            write("BBi", tracks[channel["target"]["node"]], size, len(times))
             for (time,), key in zip(times, keys, strict=True):
                 write(f"f{size}f", time, *key)
 

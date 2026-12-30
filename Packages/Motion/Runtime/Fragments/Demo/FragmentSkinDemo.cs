@@ -30,6 +30,13 @@ namespace Yu5h1Lib
             Effect = GetComponent<FragmentEffect>();
             Source = GetComponent<SkinnedMeshRenderer>();
             clips = GetComponent<UnityEngine.Animation>();
+            if (HasBothGroups())
+            {
+                var secondary = Effect.AdditionalGroups[0].Motion;
+                Mode = Effect.Motion != secondary ? FragmentCrateMode.Hybrid :
+                    secondary == FragmentMotion.PhysicsParticles ? FragmentCrateMode.PhysicsParticles :
+                    FragmentCrateMode.Rigidbody;
+            }
             hideSource = () => Source.enabled = false;
             Effect.OnRecycled.AddListener(OnRecycled);
             SelectClip(ClipName);

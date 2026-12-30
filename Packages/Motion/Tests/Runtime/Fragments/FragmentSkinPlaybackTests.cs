@@ -158,6 +158,186 @@ namespace Yu5h1Lib.Tests
             Assert.AreEqual(0, second.ActiveCount);
         }
 
+        private void ConfigureBlendedCut()
+        {
+            var blended = new BoneWeight { boneIndex0 = 0, weight0 = 0.5f, boneIndex1 = 1, weight1 = 0.5f };
+            source.Clear();
+            source.vertices = new[] { rest[0], rest[1], rest[2], rest[0], rest[1], rest[2] };
+            source.triangles = new[] { 0, 1, 2, 3, 4, 5 };
+            source.uv = new[] { Vector2.zero, Vector2.right, Vector2.up, Vector2.zero, Vector2.right, Vector2.up };
+            source.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            source.boneWeights = new[] { Weight(0), Weight(0), Weight(0), Weight(0), blended, Weight(0) };
+            source.RecalculateNormals();
+            source.RecalculateTangents();
+            left.Clear();
+            left.vertices = new[] { rest[0], Vector3.right, rest[2], rest[0], Vector3.right, rest[2] };
+            left.uv = Array.ConvertAll(left.vertices, p => (Vector2)p * 0.5f);
+            left.subMeshCount = 2;
+            left.SetTriangles(new[] { 0, 1, 2 }, 0);
+            left.SetTriangles(new[] { 3, 5, 4 }, 1);
+            left.RecalculateNormals();
+            left.RecalculateTangents();
+            var half = new Vector3(0.5f, 0.5f, 0f);
+            FragmentSkinMap.WriteSourceMap(left, new[] { 1, 1, 1, 1, 1, 1 },
+                new[] { Vector3.right, half, Vector3.forward, Vector3.right, half, Vector3.forward }, 3);
+            Filter(data.Template, 0).GetComponent<MeshRenderer>().sharedMaterials = new[] { material, material };
+            data.Configure(first.Source, data.Template);
+        }
+
+        [Test]
+        public void CollapsedCutWithoutSourceNormalsOrTangentsFailsBeforeCommit()
+        {
+            ConfigureBlendedCut();
+            source.normals = Array.Empty<Vector3>();
+            source.tangents = Array.Empty<Vector4>();
+            Assert.IsEmpty(source.normals);
+            Assert.IsEmpty(source.tangents);
+            first.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            var weights = source.boneWeights;
+            weights[4] = Weight(1);
+            source.boneWeights = weights;
+            bone.localPosition = -rest[1];
+            Assert.IsFalse(first.TryPlay(hit, out _, () => first.gameObject.SetActive(false)));
+            StringAssert.Contains("collapsed cut", first.LastError);
+            Assert.IsTrue(first.gameObject.activeSelf);
+            Assert.AreEqual(0, first.ActiveCount);
+            bone.localPosition = Vector3.zero;
+            Assert.IsTrue(first.TryPlay(hit, out var play), first.LastError);
+            Assert.Less(Filter(play.Root, 0).sharedMesh.normals[3].z, -0.9999f);
+            Assert.IsTrue(play.Cancel());
+        }
+
+        [Test]
+        public void ExplicitFaceUsesBlendedWeightsAndUpdatesOnlyTheCutNormals()
+        {
+            ConfigureBlendedCut();
+            foreach (float distance in new[] { 2f, -3f })
+            {
+                bone.localPosition = Vector3.forward * distance;
+                Assert.IsTrue(first.TryPlay(hit, out var play), first.LastError);
+                var filter = Filter(play.Root, 0);
+                var mesh = filter.sharedMesh;
+                var p = mesh.vertices;
+                var expected = first.transform.TransformPoint(Vector3.right + Vector3.forward * (0.25f * distance));
+                Assert.Less(Vector3.Distance(filter.transform.TransformPoint(p[1]), expected), 0.00002f);
+                Assert.AreEqual(p[1], p[4]);
+                var normal = Vector3.Cross(p[5] - p[3], p[4] - p[3]).normalized;
+                Assert.Greater(Vector3.Dot(mesh.normals[0], Vector3.forward), 0.9999f);
+                Assert.Greater(Vector3.Dot(mesh.normals[3], normal), 0.9999f);
+                Assert.Less(Mathf.Abs(Vector3.Dot(mesh.tangents[3], normal)), 0.00002f);
+                Assert.AreEqual(2, filter.GetComponent<MeshRenderer>().sharedMaterials.Length);
+                Assert.IsTrue(play.Cancel());
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator FittedParticlesReuseCapacityAndIgnorePreviousPoseReadbacks()
+        {
+            if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback)
+                Assert.Ignore("Compute shaders and async readback required.");
+            ConfigurePhysicalPieces();
+            var other = Filter(data.Template, 1);
+            other.gameObject.SetActive(false);
+            other.transform.SetParent(null, false);
+            var piece = Filter(data.Template, 0);
+            EnableParticleFit();
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            SceneManager.MoveGameObjectToScene(floor, scene);
+            floor.transform.position = Vector3.down * 100f;
+            var world = floor.AddComponent<FragmentParticleWorld>();
+            Assert.IsTrue(world.Configure(1, floor.GetComponent<BoxCollider>()));
+            first.Motion = FragmentMotion.PhysicsParticles;
+            first.ParticleWorld = world;
+            first.Speed = first.Spin = 0f;
+            Assert.IsTrue(first.Prepare(), first.LastError);
+            Assert.AreEqual(1, world.ReservedCount);
+            var sizes = new[] { 1f, 1.4f, 1.42f, 1f, 1.4f };
+            var refits = new[] { 0, 1, 1, 2, 3 };
+            GameObject borrowed = null;
+            for (int i = 0; i < sizes.Length; ++i)
+            {
+                bone.localScale = Vector3.one * sizes[i];
+                bone.localPosition = Vector3.right * (i % 2 == 0 ? 5f : -5f);
+                Assert.IsTrue(first.TryPlay(hit, out var play), first.LastError);
+                if (i == 0) borrowed = play.Root;
+                Assert.AreSame(borrowed, play.Root);
+                Assert.AreEqual(refits[i], world.RefitCount);
+                Assert.AreEqual(1, world.ActiveCount);
+                Assert.AreEqual(1, world.ReservedCount);
+                var body = Filter(play.Root, 0);
+                float width = piece.GetComponent<BoxCollider>().size.x * (i == 2 ? sizes[1] : sizes[i]);
+                Assert.AreEqual(width, body.GetComponent<BoxCollider>().size.x, 0.00002f);
+                float x = bone.TransformPoint(piece.transform.localPosition).x;
+                int step = world.StepCount;
+                float timeout = Time.realtimeSinceStartup + 5f;
+                while (world.ReadbackStep < step + 2 && Time.realtimeSinceStartup < timeout)
+                {
+                    yield return null;
+                    Assert.AreEqual(x, body.transform.position.x, 0.005f);
+                }
+                Assert.GreaterOrEqual(world.ReadbackStep, step + 2, world.LastError);
+                Assert.IsTrue(play.Cancel());
+                Assert.AreEqual(0, world.ActiveCount);
+                Assert.AreEqual(1, world.ReservedCount);
+            }
+        }
+
+        private void EnableParticleFit()
+        {
+            foreach (Transform piece in data.Template.transform)
+            {
+                var mesh = piece.GetComponent<MeshFilter>().sharedMesh;
+                piece.GetComponent<MeshRenderer>().sharedMaterials = new[] { material, material };
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(Array.Empty<int>(), 1);
+                FragmentSkinMap.WriteSourceMap(mesh, new int[mesh.vertexCount],
+                    Array.ConvertAll(mesh.uv, uv => new Vector3(1f - uv.x - uv.y, uv.x, uv.y)), mesh.vertexCount, true);
+            }
+            data.Configure(first.Source, data.Template);
+        }
+
+        [Test]
+        public void RefittedGroupReturnsAllSlotsWhenAnotherRequiredGroupFails()
+        {
+            if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback)
+                Assert.Ignore("Compute shaders and async readback required.");
+            ConfigurePhysicalPieces();
+            var fixedData = ScriptableObject.CreateInstance<FragmentData>();
+            try
+            {
+                fixedData.Configure(first.Source, data.Template);
+                EnableParticleFit();
+                var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                SceneManager.MoveGameObjectToScene(floor, scene);
+                var world = floor.AddComponent<FragmentParticleWorld>();
+                Assert.IsTrue(world.Configure(4, floor.GetComponent<BoxCollider>()));
+                first.Motion = FragmentMotion.PhysicsParticles;
+                first.ParticleWorld = world;
+                first.AdditionalGroups = new[]
+                {
+                    new FragmentGroupSettings { Data = fixedData, Motion = FragmentMotion.PhysicsParticles, ParticleWorld = world }
+                };
+                Assert.IsTrue(first.Prepare(), first.LastError);
+                bone.localScale = Vector3.one * 1.4f;
+                Assert.IsFalse(first.TryPlay(hit, out _, () => first.gameObject.SetActive(false)));
+                StringAssert.Contains("four-point proxy", first.LastError);
+                Assert.IsTrue(first.gameObject.activeSelf);
+                Assert.AreEqual(2, world.RefitCount);
+                Assert.AreEqual(0, world.ActiveCount);
+                Assert.AreEqual(4, world.ReservedCount);
+                Assert.AreEqual(1, first.GetAvailableCount(0));
+                Assert.AreEqual(1, first.GetAvailableCount(1));
+                bone.localScale = Vector3.one;
+                Assert.IsTrue(first.TryPlay(hit, out var play), first.LastError);
+                Assert.AreEqual(4, world.RefitCount);
+                Assert.AreEqual(4, world.ActiveCount);
+                Assert.IsTrue(play.Cancel());
+                Assert.AreEqual(0, world.ActiveCount);
+                Assert.AreEqual(4, world.ReservedCount);
+            }
+            finally { Object.Destroy(fixedData); }
+        }
+
         [Test]
         public void RigidbodyFitsTheAnimatedFrameAndRestoresTheAuthoredBoxOnReuse()
         {

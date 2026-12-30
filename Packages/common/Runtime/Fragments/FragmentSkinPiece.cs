@@ -18,10 +18,21 @@ namespace Yu5h1Lib
         private readonly Matrix4x4 bindInverse, bindNormal;
         private readonly Vector3[] positions, normals;
         private readonly Vector4[] tangents;
+        private readonly bool fitParticleProxy;
+        private readonly int exterior;
+        private readonly int[] cutIndices;
+        private readonly Vector2[] cutUV;
 
         public FragmentSkinPiece(MeshFilter filter, FragmentSkinMap map, int index)
         {
             samples = map.Samples(index);
+            fitParticleProxy = map.FitsParticleProxy(index);
+            exterior = map.ExteriorCount(index);
+            if (exterior > 0 && exterior < samples.Length)
+            {
+                cutIndices = filter.sharedMesh.GetTriangles(filter.sharedMesh.subMeshCount - 1);
+                if (filter.sharedMesh.HasVertexAttribute(VertexAttribute.TexCoord0)) cutUV = filter.sharedMesh.uv;
+            }
             piece = filter.transform;
             var axes = Matrix4x4.TRS(Vector3.zero, piece.localRotation, piece.localScale);
             bindInverse = axes.inverse;
@@ -37,9 +48,17 @@ namespace Yu5h1Lib
             if (filter.sharedMesh.HasVertexAttribute(VertexAttribute.Tangent))
                 tangents = new Vector4[samples.Length];
             mesh = Object.Instantiate(filter.sharedMesh);
-            mesh.hideFlags = HideFlags.HideAndDontSave;
-            mesh.MarkDynamic();
-            filter.sharedMesh = mesh;
+            try
+            {
+                mesh.hideFlags = HideFlags.HideAndDontSave;
+                mesh.MarkDynamic();
+                filter.sharedMesh = mesh;
+            }
+            catch
+            {
+                FragmentSkinPose.Release(mesh);
+                throw;
+            }
         }
 
         /// <summary>Samples a visual preview, independent of any live physics objects.</summary>
@@ -97,6 +116,7 @@ namespace Yu5h1Lib
             for (int i = 0; i < samples.Length; ++i)
             {
                 positions[i] = inverse.MultiplyVector(positions[i] - center);
+                if (cutIndices != null && i >= exterior) continue;
                 ref readonly var sample = ref samples[i];
                 if (hasNormals)
                     normals[i] = normalMatrix.MultiplyVector(sample.Read(pose.Normals)).normalized;
@@ -106,6 +126,11 @@ namespace Yu5h1Lib
                     pose.Tangents[sample.C] * weights.z;
                 tangents[i] = inverse.MultiplyVector(value).normalized;
                 tangents[i].w = Mathf.Sign(value.w);
+            }
+            if (cutIndices != null && !UpdateCut(hasTangents))
+            {
+                error = $"Skin piece '{piece.name}' has a collapsed cut in the sampled pose.";
+                return false;
             }
             mesh.SetVertices(positions);
             if (hasNormals) mesh.SetNormals(normals);
@@ -118,8 +143,52 @@ namespace Yu5h1Lib
         }
 
         /// <summary>
-        ///   Keep authored margins as a fraction of the original extents. Four-point layouts
-        ///   stay allocated between plays, so reject changes over 5% per axis plus sampling noise.
+        ///   The cut duplicates the seam, so its area-weighted normals never smooth the exterior.
+        ///   Tiny cut triangles can have cross products below Vector3.normalized's cutoff.
+        /// </summary>
+        private bool UpdateCut(bool updateTangents)
+        {
+            Array.Clear(normals, exterior, normals.Length - exterior);
+            if (updateTangents) Array.Clear(tangents, exterior, tangents.Length - exterior);
+            for (int i = 0; i < cutIndices.Length; i += 3)
+            {
+                int a = cutIndices[i], b = cutIndices[i + 1], c = cutIndices[i + 2];
+                var u = positions[b] - positions[a];
+                var v = positions[c] - positions[a];
+                var normal = Vector3.Cross(u, v);
+                normals[a] += normal;
+                normals[b] += normal;
+                normals[c] += normal;
+                if (!updateTangents || cutUV == null) continue;
+                var du = cutUV[b] - cutUV[a];
+                var dv = cutUV[c] - cutUV[a];
+                float det = du.x * dv.y - du.y * dv.x;
+                if (Mathf.Abs(det) <= 1e-12f) continue;
+                Vector4 tangent = (u * dv.y - v * du.y) / det;
+                tangent.w = Mathf.Sign(det);
+                tangents[a] += tangent;
+                tangents[b] += tangent;
+                tangents[c] += tangent;
+            }
+            for (int i = exterior; i < normals.Length; ++i)
+            {
+                float length = normals[i].magnitude;
+                if (!(length > 0f) || !float.IsFinite(length)) return false;
+                var n = normals[i] /= length;
+                if (!updateTangents) continue;
+                var t = Vector3.ProjectOnPlane(tangents[i], n);
+                if (!(t.sqrMagnitude > 1e-10f) || !float.IsFinite(t.sqrMagnitude))
+                    t = Vector3.Cross(n, Mathf.Abs(n.y) < 0.9f ? Vector3.up : Vector3.right);
+                var sign = Mathf.Sign(tangents[i].w);
+                tangents[i] = t.normalized;
+                tangents[i].w = sign;
+            }
+            return true;
+        }
+
+        /// <summary>
+        ///   Keep authored margins as a fraction of the original extents. Fixed particle layouts
+        ///   reject changes over 5% per axis. Fitted layouts use the sampled box before staging.
         /// </summary>
         private bool TryFitProxy(FragmentMotion motion, Vector3 rest, Vector3 posed, out string error)
         {
@@ -134,7 +203,7 @@ namespace Yu5h1Lib
             Vector3 size = proxySize;
             for (int i = 0; i < 3; ++i)
             {
-                if (motion == FragmentMotion.PhysicsParticles)
+                if (motion == FragmentMotion.PhysicsParticles && !fitParticleProxy)
                 {
                     if (Mathf.Abs(posed[i] - rest[i]) > rest[i] * 0.05f + tolerance)
                     {

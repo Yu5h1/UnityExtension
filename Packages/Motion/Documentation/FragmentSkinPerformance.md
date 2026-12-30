@@ -55,7 +55,7 @@ Editor 讀取隨套件附帶的 `FragmentSkinCharacter.bytes`。如要重製，�
 
 ## 重跑 Player
 
-1. 在獨立專案建立上方角色場景，將 [FragmentSkinBenchmark.cs](../Samples~/FragmentBenchmark/FragmentSkinBenchmark.cs) 複製至 Assets。把角色場景放在 Build Profiles 的場景清單首位。選 Windows x64 → IL2CPP → 關閉 Development Build → **Build**，輸出為 `Relay.exe`。
+1. 在獨立專案建立上方角色場景，將 [FragmentSkinBenchmark.cs](../Samples~/FragmentBenchmark/FragmentSkinBenchmark.cs) 及 [FragmentSkinCutProof.cs](../Samples~/FragmentBenchmark/FragmentSkinCutProof.cs) 複製至 Assets。把角色場景放在 Build Profiles 的場景清單首位。選 Windows x64 → IL2CPP → 關閉 Development Build → **Build**，輸出為 `Relay.exe`。Relay 保留原有參數。多骨權重場景的額外參數見 [Vector 驗收](FragmentCutPerformance.md)。
 2. 進入建置目錄。使用新的檔名前綴，在 PowerShell 依序執行下列指令。每輪結束後應看到日誌 `[SkinBench] Done errors=0`。確認三個 CSV 各有 2,760 列資料，三個 proof 各有 6 列。
 
    ```powershell

@@ -66,8 +66,6 @@ namespace Yu5h1Lib
             else
             {
                 filter = piece.GetComponent<MeshFilter>();
-                if (map != null) skin = new FragmentSkinPiece(filter, map, index);
-                mesh = filter.sharedMesh;
                 block = new MaterialPropertyBlock();
                 colors = new Color[materials.Length];
                 colorIds = new int[materials.Length];
@@ -81,10 +79,23 @@ namespace Yu5h1Lib
             if (mode == FragmentMotion.Physics3D || mode == FragmentMotion.PhysicsParticles) body = piece.GetComponent<Rigidbody>();
             if (mode == FragmentMotion.Physics2D) body = piece.GetComponent<Rigidbody2D>();
             contacts = FragmentContact.Capture(piece);
-            motion = mode == FragmentMotion.Procedural ? new FragmentArc(piece) :
-                mode == FragmentMotion.PhysicsParticles ? world.Rent(piece) :
-                FragmentData.CreateMotion(mode, piece.gameObject);
-            motion.Stop();
+            try
+            {
+                motion = mode == FragmentMotion.Procedural ? new FragmentArc(piece) :
+                    mode == FragmentMotion.PhysicsParticles ? world.Rent(piece) :
+                    FragmentData.CreateMotion(mode, piece.gameObject);
+                motion.Stop();
+                if (!sprite)
+                {
+                    if (map != null) skin = new FragmentSkinPiece(filter, map, index);
+                    mesh = filter.sharedMesh;
+                }
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         internal bool Stage(FragmentSourceSnapshot snapshot, in FragmentPlaybackSettings settings, FragmentHit hit,
@@ -104,6 +115,7 @@ namespace Yu5h1Lib
             }
             else if (filter.sharedMesh != mesh) filter.sharedMesh = mesh;
             if (skin != null && !skin.TryApply(pose, mode, out error)) return false;
+            if (skin != null && motion is FragmentParticleBody particle && !particle.Fit(out error)) return false;
             renderer.GetSharedMaterials(current);
             bool changed = current.Count != materials.Length;
             for (int i = 0; !changed && i < materials.Length; i++) changed = current[i] != materials[i];
