@@ -5,7 +5,8 @@ namespace Yu5h1Lib.CameraControl
 {
     /// <summary>
     /// Mouse and keyboard source for <see cref="CameraController"/>. It reads the mouse through
-    /// <see cref="InputHandler"/> and turns it into <see cref="CameraController.Orbit"/> while the cursor is locked.
+    /// <see cref="InputHandler"/> and turns it into <see cref="CameraController.Orbit"/>, and with a
+    /// <see cref="wheelStep"/> into <see cref="CameraController.Dolly"/>, while the cursor is locked.
     /// Enabling it locks the cursor; <see cref="toggleKeys"/> lock and release it; a <see cref="blocker"/> that returns
     /// true releases the cursor and stops the orbit. The cursor belongs to this component, not to the controller, because
     /// only a desktop has one.
@@ -21,6 +22,8 @@ namespace Yu5h1Lib.CameraControl
         private float _degreesPerPixel = 0.2f;
         [SerializeField] private bool _lockCursorOnEnable = true;
         [SerializeField] private KeyCode[] _toggleKeys = { KeyCode.LeftAlt, KeyCode.Escape };
+        [SerializeField, Tooltip("World units of distance per unit of scroll wheel input. 0 ignores the wheel.")]
+        private float _wheelStep;
 
         private CursorLockMode _previousLockState;
         private bool _previousVisible;
@@ -28,6 +31,13 @@ namespace Yu5h1Lib.CameraControl
 
         public float degreesPerPixel { get => _degreesPerPixel; set => _degreesPerPixel = value; }
         public KeyCode[] toggleKeys { get => _toggleKeys; set => _toggleKeys = value; }
+
+        /// <summary>
+        /// World units <see cref="CameraController.distance"/> changes per unit of the "Mouse ScrollWheel" axis; rolling
+        /// forward moves closer. 0, the default, ignores the wheel. One notch is 1 unit with the Input System's default
+        /// scroll behaviour and 0.1 with the legacy Input Manager, which therefore needs ten times this value.
+        /// </summary>
+        public float wheelStep { get => _wheelStep; set => _wheelStep = value; }
 
         /// <summary>
         /// While it returns true the cursor is released and the mouse does not turn the view; set by the consumer, for
@@ -89,6 +99,11 @@ namespace Yu5h1Lib.CameraControl
             if (!isCursorLocked)
                 return;
             controller.Orbit(InputHandler.MouseDelta * _degreesPerPixel);
+            if (_wheelStep <= 0f)
+                return;
+            var scroll = InputHandler.GetAxis("Mouse ScrollWheel");
+            if (scroll != 0f)
+                controller.Dolly(-scroll * _wheelStep);
         }
 
         private bool WasTogglePressed()

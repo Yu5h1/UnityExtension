@@ -10,6 +10,7 @@ namespace Yu5h1Lib.Tests
         {
             public Vector2 delta;
             public KeyCode keyDown;
+            public float scroll;
 
             public bool GetKeyDown(KeyCode k) => k == keyDown;
             public bool GetKey(KeyCode k) => false;
@@ -19,7 +20,7 @@ namespace Yu5h1Lib.Tests
             public bool GetMouseButtonUp(int b) => false;
             public Vector2 MousePosition => Vector2.zero;
             public Vector2 MouseDelta => delta;
-            public float GetAxis(string name) => 0f;
+            public float GetAxis(string name) => name == "Mouse ScrollWheel" ? scroll : 0f;
             public float GetAxisRaw(string name) => 0f;
             public bool GetButtonDown(string name) => false;
             public bool GetButton(string name) => false;
@@ -105,6 +106,41 @@ namespace Yu5h1Lib.Tests
             _input.Feed(_controller, 0.016f);
             Assert.That(_input.isCursorLocked, Is.False, "release by the blocker is not undone by itself");
             Assert.That(_controller.look.yaw, Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void Wheel_DolliesOnlyWhenAStepIsSet()
+        {
+            _controller.distance = 10f;
+            _backend.scroll = 1f;
+            _input.Feed(_controller, 0.016f);
+            Assert.That(_input.wheelStep, Is.EqualTo(0f));
+            Assert.That(_controller.distance, Is.EqualTo(10f));
+
+            _input.wheelStep = 0.5f;
+            _input.Feed(_controller, 0.016f);
+            Assert.That(_controller.distance, Is.EqualTo(9.5f).Within(1e-4f), "rolling forward moves closer");
+
+            _backend.scroll = -2f;
+            _input.Feed(_controller, 0.016f);
+            Assert.That(_controller.distance, Is.EqualTo(10.5f).Within(1e-4f));
+        }
+
+        [Test]
+        public void Wheel_IsIgnoredWhileTheCursorIsFree()
+        {
+            _controller.distance = 10f;
+            _input.wheelStep = 0.5f;
+            _backend.scroll = 1f;
+
+            _input.SetCursorLocked(false);
+            _input.Feed(_controller, 0.016f);
+            Assert.That(_controller.distance, Is.EqualTo(10f), "released cursor");
+
+            _input.SetCursorLocked(true);
+            _input.blocker = () => true;
+            _input.Feed(_controller, 0.016f);
+            Assert.That(_controller.distance, Is.EqualTo(10f), "blocked");
         }
     }
 }
