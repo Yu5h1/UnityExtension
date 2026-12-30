@@ -1,4 +1,4 @@
-// Split closed shells with parallel planes. Skinned fragments also retain their original triangle samples.
+// Closed shells, source samples and the original parallel cutter shared by the two editor workflows.
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -14,10 +14,7 @@ namespace Yu5h1Lib.EditorExtension
         /// </summary>
         internal static Piece[] Cut(Mesh source, int targetPieces, bool skinned = true)
         {
-            if (!source || !source.isReadable || source.vertexCount == 0 || source.subMeshCount == 0)
-                throw new ArgumentException("Select a readable, non-empty source mesh.", nameof(source));
-            if (targetPieces < 1) throw new ArgumentOutOfRangeException(nameof(targetPieces));
-            var parts = ClosedParts(ReadFaces(source), -1, skinned ? source : null);
+            var parts = ReadShells(source, targetPieces, skinned);
             var channels = new Channels(source, skinned);
             while (parts.Count < targetPieces)
             {
@@ -29,6 +26,19 @@ namespace Yu5h1Lib.EditorExtension
                 parts.InsertRange(largest, replacements);
             }
 
+            return BuildPieces(channels, parts);
+        }
+
+        private static List<Solid> ReadShells(Mesh source, int targetPieces, bool skinned)
+        {
+            if (!source || !source.isReadable || source.vertexCount == 0 || source.subMeshCount == 0)
+                throw new ArgumentException("Select a readable, non-empty source mesh.", nameof(source));
+            if (targetPieces < 1) throw new ArgumentOutOfRangeException(nameof(targetPieces));
+            return ClosedParts(ReadFaces(source), -1, skinned ? source : null);
+        }
+
+        private static Piece[] BuildPieces(Channels channels, List<Solid> parts)
+        {
             var pieces = new Piece[parts.Count];
             try
             {
@@ -99,12 +109,14 @@ namespace Yu5h1Lib.EditorExtension
         {
             internal readonly int Slot, Cap;
             internal readonly Sample[] Ring;
+            internal readonly Vector3 PlaneNormal;
 
-            internal Face(int slot, int cap, Sample[] ring)
+            internal Face(int slot, int cap, Sample[] ring, Vector3 planeNormal = default)
             {
                 Slot = slot;
                 Cap = cap;
                 Ring = ring;
+                PlaneNormal = planeNormal;
             }
 
             internal void Clip(int axis, float plane, List<Face> low, List<Face> high, Section cut)
@@ -194,6 +206,7 @@ namespace Yu5h1Lib.EditorExtension
             internal readonly int Axis;
             internal readonly Bounds Box;
             private readonly double volume6;
+            internal double SignedVolume => volume6 / 6;
             internal float Span => Box.size[Axis];
 
             internal Solid(List<Face> faces, int axis)

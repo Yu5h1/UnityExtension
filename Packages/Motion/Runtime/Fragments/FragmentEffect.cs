@@ -5,6 +5,9 @@ using UnityEngine.Events;
 
 namespace Yu5h1Lib
 {
+    /// <summary>Editor geometry recipe. The demos also use this value to select prebuilt groups.</summary>
+    public enum FragmentCutMethod { Parallel = 0, Voronoi = 1 }
+
     /// <summary>Prepares a source binding and reserves every required group before committing a hit.</summary>
     [DisallowMultipleComponent]
     public sealed class FragmentEffect : MonoBehaviour
@@ -16,7 +19,20 @@ namespace Yu5h1Lib
 #if UNITY_EDITOR
         public static Func<FragmentEffect, string> CheckRecipe { get; set; }
         [SerializeField] private GameObject _piecesRoot;
+        [SerializeField] private FragmentCutMethod _cutMethod;
+        [SerializeField, Min(2)] private int _cutPieces = 24;
+        [SerializeField] private int _cutSeed = 1;
+        [SerializeField] private Material _cutInterior;
         public GameObject PiecesRoot { get => _piecesRoot; set => _piecesRoot = value; }
+
+        /// <summary>Remember how to reproduce a bake, independently of playback and its random seed.</summary>
+        public void SetCutRecipe(FragmentCutMethod method, int targetPieces, int seed, Material interior)
+        {
+            _cutMethod = method;
+            _cutPieces = targetPieces;
+            _cutSeed = seed;
+            _cutInterior = interior;
+        }
 #endif
         [SerializeField, Inline] private FragmentData _data;
         [SerializeField] private FragmentMotion _motion;

@@ -17,6 +17,7 @@ namespace Yu5h1Lib.EditorExtension
             private readonly Dictionary<Vector3, Sample> next = new();
             private readonly List<Vector3> starts = new();
             private readonly int x, y, sign;
+            private readonly Vector3 planeNormal;
             internal double SmallestArea { get; private set; } = double.PositiveInfinity;
 
             internal Section(int axis, int orientation)
@@ -24,6 +25,18 @@ namespace Yu5h1Lib.EditorExtension
                 x = (axis + 1) % 3;
                 y = (axis + 2) % 3;
                 sign = orientation;
+            }
+
+            // Project along the dominant component, preserving the winding in projected coordinates.
+            internal Section(Vector3 normal, int orientation)
+            {
+                int axis = Mathf.Abs(normal.x) >= Mathf.Abs(normal.y) ? 0 : 1;
+                if (Mathf.Abs(normal.z) > Mathf.Abs(normal[axis])) axis = 2;
+                x = (axis + 1) % 3;
+                y = (axis + 2) % 3;
+                int direction = Math.Sign(normal[axis]);
+                sign = orientation * direction;
+                planeNormal = normal * direction;
             }
 
             internal void Add(Sample from, Sample to)
@@ -145,8 +158,8 @@ namespace Yu5h1Lib.EditorExtension
                     var first = ring[(best + ring.Count - 1) % ring.Count];
                     var middle = ring[best];
                     var last = ring[(best + 1) % ring.Count];
-                    low.Add(new Face(-1, sign, new[] { first, middle, last }));
-                    high.Add(new Face(-1, -sign, new[] { first, last, middle }));
+                    low.Add(new Face(-1, sign, new[] { first, middle, last }, planeNormal));
+                    high.Add(new Face(-1, -sign, new[] { first, last, middle }, planeNormal));
                     ring.RemoveAt(best);
                 }
             }

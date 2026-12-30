@@ -20,26 +20,29 @@ namespace Yu5h1Lib.EditorExtension
             var source = GameObjectUtility.Create<MeshRenderer>();
             source.name = "Kiln";
             var filter = source.gameObject.AddComponent<MeshFilter>();
-            var stone = MakeModel(folder, true, source, filter);
+            var stone = MakeModel(folder, true, source, filter, world);
             var stoneExterior = source.sharedMaterials;
-            var vessel = MakeModel(folder, false, source, filter);
+            var vessel = MakeModel(folder, false, source, filter, world);
+            FragmentCutSample.Reserve(world, vessel, stone);
+            var groups = vessel.Parallel;
             var effect = source.gameObject.AddComponent<FragmentEffect>();
-            effect.Configure(source, vessel[0].Data, FragmentMotion.Physics3D);
-            effect.PiecesRoot = vessel[0].PiecesRoot;
+            effect.Configure(source, groups[0].Data, FragmentMotion.Physics3D);
+            effect.PiecesRoot = groups[0].PiecesRoot;
             effect.ParticleWorld = world;
             effect.Hold = true;
             effect.Speed = 3.1f;
             effect.Spin = 295f;
             effect.Direction = new Vector3(.42f, .7f, -.5f);
-            effect.SetPool(1, 1, 1, vessel[0].Data.PieceCount + vessel[1].Data.PieceCount);
-            vessel[1].Motion = FragmentMotion.PhysicsParticles;
-            vessel[1].ParticleWorld = world;
-            stone[1].ParticleWorld = world;
-            effect.AdditionalGroups = new[] { vessel[1] };
-            source.gameObject.AddComponent<FragmentStaticDemo>().SetBasalt(stone[0], stone[1], stoneExterior);
+            effect.SetPool(1, 1, 1, groups[0].Data.PieceCount + groups[1].Data.PieceCount);
+            effect.AdditionalGroups = new[] { groups[1] };
+            vessel.SetRecipe(effect);
+            var demo = source.gameObject.AddComponent<FragmentStaticDemo>();
+            demo.SetBasalt(stone.Parallel[0], stone.Parallel[1], stoneExterior);
+            demo.SetVoronoi(vessel.Voronoi, stone.Voronoi);
         }
 
-        private static FragmentGroupSettings[] MakeModel(string folder, bool stone, MeshRenderer source, MeshFilter filter)
+        private static FragmentCutSample MakeModel(string folder, bool stone, MeshRenderer source, MeshFilter filter,
+            FragmentParticleWorld world)
         {
             var mesh = Shape(stone);
             AssetDatabase.CreateAsset(mesh, $"{folder}/{mesh.name}.asset");
@@ -61,7 +64,7 @@ namespace Yu5h1Lib.EditorExtension
             }
             source.sharedMaterials = new[] { body, trim };
             AssetDatabase.SaveAssetIfDirty(core);
-            return FragmentCutAuthoring.Bake(source, core, 16, folder);
+            return new FragmentCutSample(folder, mesh.name, source, core, 16, world);
         }
 
         /// <summary>Form a closed silhouette with a flush lid or irregular stone facets and a narrow mineral band.</summary>

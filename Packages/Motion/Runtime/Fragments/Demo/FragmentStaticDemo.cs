@@ -11,7 +11,9 @@ namespace Yu5h1Lib
     {
         [SerializeField, HideInInspector] private FragmentGroupSettings basaltMain, basaltDetail;
         [SerializeField, HideInInspector] private Material[] basaltExterior;
-        private FragmentGroupSettings vesselMain, vesselDetail;
+        [SerializeField, HideInInspector] private FragmentData generatedMain, generatedDetail;
+        [SerializeField, HideInInspector] private FragmentCutPair vesselVoronoi, basaltVoronoi;
+        private FragmentCutPair vessel, basalt;
         private Material[] vesselExterior;
         private Action hideSource;
         private bool striking;
@@ -20,6 +22,8 @@ namespace Yu5h1Lib
         public FragmentEffect Effect { get; private set; }
         public MeshRenderer Source { get; private set; }
         public FragmentCrateMode Mode { get; private set; }
+        public FragmentCutMethod CutMethod { get; private set; }
+        public bool HasVoronoi { get; private set; }
         public FragmentPlayback Playback { get; private set; }
         public bool IsBroken => Playback.IsActive;
         public string ModelName { get; private set; } = "Vessel";
@@ -34,6 +38,16 @@ namespace Yu5h1Lib
             basaltDetail = detail;
             basaltExterior = exterior;
         }
+
+        /// <summary>Record the generated defaults so custom edits keep their own recipe and controls.</summary>
+        public void SetVoronoi(FragmentGroupSettings[] ceramic, FragmentGroupSettings[] stone)
+        {
+            var effect = GetComponent<FragmentEffect>();
+            generatedMain = effect.Data;
+            generatedDetail = effect.AdditionalGroups[0].Data;
+            vesselVoronoi = new FragmentCutPair(ceramic[0], ceramic[1]);
+            basaltVoronoi = new FragmentCutPair(stone[0], stone[1]);
+        }
 #endif
 
         private void Awake()
@@ -44,17 +58,17 @@ namespace Yu5h1Lib
             Effect.OnRecycled.AddListener(OnRecycled);
             if (HasBothGroups())
             {
-                vesselMain = new FragmentGroupSettings { Data = Effect.Data };
-#if UNITY_EDITOR
-                vesselMain.PiecesRoot = Effect.PiecesRoot;
-#endif
-                vesselDetail = Effect.AdditionalGroups[0];
+                vessel = FragmentCutPair.Capture(Effect);
+                basalt = new FragmentCutPair(basaltMain, basaltDetail);
                 vesselExterior = Source.sharedMaterials;
-                Mode = Effect.Motion != vesselDetail.Motion ? FragmentCrateMode.Hybrid :
+                HasVoronoi = generatedMain == vessel.Main.Data && generatedDetail == vessel.Detail.Data &&
+                    vessel.Matches(GetComponent<MeshFilter>().sharedMesh) && basalt.Matches(basalt.Mesh) &&
+                    vesselVoronoi.Matches(vessel.Mesh) && basaltVoronoi.Matches(basalt.Mesh);
+                Mode = Effect.Motion != vessel.Detail.Motion ? FragmentCrateMode.Hybrid :
                     Effect.Motion == FragmentMotion.PhysicsParticles ? FragmentCrateMode.PhysicsParticles :
                     FragmentCrateMode.Rigidbody;
             }
-            controls = new FragmentLabControls(Select, Strike, Push, Replay, ResetObject, DrawModels);
+            controls = new FragmentLabControls(Select, Strike, Push, Replay, ResetObject, DrawModels, SelectCut);
         }
 
         private void OnDisable()
@@ -79,29 +93,42 @@ namespace Yu5h1Lib
             Effect.AdditionalGroups[0] is { Enabled: true, Optional: false } detail && detail.Data;
 
         /// <summary>Return an active performance before replacing the model. Keep the selected physics mode.</summary>
-        public bool SelectModel(string name)
+        public bool SelectModel(string name) => SelectRecipe(name, CutMethod);
+
+        /// <summary>Swap the current model's pre-baked partition without touching its physics selection.</summary>
+        public bool SelectCut(FragmentCutMethod method)
+        {
+            if (striking) return false;
+            if (method == CutMethod) return true;
+            if (!HasVoronoi || method is not (FragmentCutMethod.Parallel or FragmentCutMethod.Voronoi))
+                return Fail("Choose a baked cut from the generated static sample.");
+            return SelectRecipe(ModelName, method);
+        }
+
+        private bool SelectRecipe(string name, FragmentCutMethod method)
         {
             if (striking) return false;
             if (name != "Vessel" && name != "Basalt") return Fail("Choose Vessel or Basalt.");
             bool stone = name == "Basalt";
-            var main = stone ? basaltMain : vesselMain;
-            var detail = stone ? basaltDetail : vesselDetail;
+            var original = stone ? basalt : vessel;
+            var pair = method == FragmentCutMethod.Parallel ? original : stone ? basaltVoronoi : vesselVoronoi;
+            var mesh = original.Mesh;
             var exterior = stone ? basaltExterior : vesselExterior;
-            if (main?.Data == null || detail?.Data == null || main.Data.SourceAsset is not Mesh mesh ||
-                !mesh || detail.Data.SourceAsset != mesh || exterior == null || exterior.Length != mesh.subMeshCount)
+            var filter = GetComponent<MeshFilter>();
+            if (!pair.Matches(mesh) || exterior == null || exterior.Length != mesh.subMeshCount ||
+                (method != CutMethod && filter.sharedMesh != mesh))
                 return Fail("Rebuild the sample to restore both models.");
             ResetObject();
-            if (name == ModelName) return true;
-            GetComponent<MeshFilter>().sharedMesh = mesh;
-            Source.sharedMaterials = exterior;
-            Effect.Data = main.Data;
-#if UNITY_EDITOR
-            Effect.PiecesRoot = main.PiecesRoot;
-#endif
-            Effect.AdditionalGroups = new[] { detail };
-            Effect.SetPool(1, 1, 1, main.Data.PieceCount + detail.Data.PieceCount);
+            if (name == ModelName && method == CutMethod) return true;
+            if (name != ModelName)
+            {
+                filter.sharedMesh = mesh;
+                Source.sharedMaterials = exterior;
+            }
+            pair.Apply(Effect, Mode);
             ModelName = name;
-            return Select(Mode);
+            CutMethod = method;
+            return true;
         }
 
         /// <summary>Change the motion of both required groups without replacing any source object.</summary>
@@ -113,10 +140,7 @@ namespace Yu5h1Lib
             if (!HasBothGroups()) return Fail("Rebuild the sample to restore both groups.");
             ResetObject();
             Mode = mode;
-            Effect.Motion = mode == FragmentCrateMode.PhysicsParticles
-                ? FragmentMotion.PhysicsParticles : FragmentMotion.Physics3D;
-            Effect.AdditionalGroups[0].Motion = mode == FragmentCrateMode.Rigidbody
-                ? FragmentMotion.Physics3D : FragmentMotion.PhysicsParticles;
+            FragmentCutPair.SetMode(Effect, mode);
             return true;
         }
 
@@ -191,7 +215,7 @@ namespace Yu5h1Lib
             controls.Draw(Effect, Mode, IsBroken, HasBothGroups(), LastError,
                 ceramic ? "VESSEL   /   Fragment lab" : "BASALT   /   Fragment lab",
                 ceramic ? "STATIC MESH     /     GLAZE  +  CLAY" : "STATIC MESH     /     ROCK  +  MINERAL",
-                IsBroken ? "Released" : "Assembled", 1f);
+                IsBroken ? "Released" : "Assembled", 1f, HasVoronoi ? CutMethod : null);
         }
     }
 }

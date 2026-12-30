@@ -317,7 +317,7 @@ namespace Yu5h1Lib.Tests
             StringAssert.Contains(reversed ? "inconsistent" : "Open", error.Message);
         }
 
-        private static float CheckClosed(Mesh mesh)
+        internal static float CheckClosed(Mesh mesh)
         {
             var edges = new HashSet<(Vector3, Vector3)>();
             var p = mesh.vertices;
@@ -338,7 +338,7 @@ namespace Yu5h1Lib.Tests
         }
 
         /// <summary>Each quad has its own render vertices with a UV seam and a hard normal.</summary>
-        private static Mesh Voxels(Vector3 scale, bool textured, params Vector3Int[] cells)
+        internal static Mesh Voxels(Vector3 scale, bool textured, params Vector3Int[] cells)
         {
             var occupied = new HashSet<Vector3Int>(cells);
             var vertices = new List<Vector3>();

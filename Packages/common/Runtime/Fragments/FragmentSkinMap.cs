@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Yu5h1Lib
 {
-    /// <summary>Maps each pre-cut vertex to a triangle and barycentric weights on the undeformed source.</summary>
+    /// <summary>Maps pre-cut vertices to triangles or interior tetrahedra on the undeformed source.</summary>
     [Serializable]
     public sealed partial class FragmentSkinMap
     {
@@ -28,6 +28,10 @@ namespace Yu5h1Lib
             public Sample[] Vertices;
             public int ExteriorCount;
             public bool FitParticleProxy;
+            public Interior[] Interiors;
+            public bool CutOnly;
+
+            internal bool Mapped => ExteriorCount > 0 || CutOnly;
         }
 
         /// <summary>
@@ -88,7 +92,10 @@ namespace Yu5h1Lib
         [NonSerialized] private List<Collider> shapes;
         [NonSerialized] private List<Material> slots;
 
+        internal int SourceCount => _vertexCount;
         internal Sample[] Samples(int index) => _pieces[index].Vertices;
+        internal Interior[] Interiors(int index) => _pieces[index].Interiors;
+        internal bool IsMapped(int index) => _pieces[index].Mapped;
         internal int ExteriorCount(int index) => _pieces[index].ExteriorCount;
         internal bool FitsParticleProxy(int index) => _pieces[index].FitParticleProxy;
         internal Frame? PhysicalFrame(int index) => _frames is { Length: > 0 } ? _frames[index] : null;
@@ -126,7 +133,9 @@ namespace Yu5h1Lib
                         throw new ArgumentException($"Skin piece '{piece.name}' needs all source material slots and a final cut slot.");
                     map._pieces[i] = new Piece
                     {
-                        Vertices = surface.Bind(source, piece, mesh, triangles, weights, exterior),
+                        Vertices = surface.Bind(source, piece, mesh, triangles, weights, exterior, out var interiors),
+                        Interiors = interiors,
+                        CutOnly = exterior == 0,
                         ExteriorCount = exterior,
                         FitParticleProxy = fit
                     };
@@ -151,7 +160,7 @@ namespace Yu5h1Lib
                 var child = template.transform.GetChild(i);
                 var mesh = PieceMesh(child, physical);
                 if (!mesh || _pieces[i].Vertices?.Length != mesh.vertexCount) return false;
-                if (_pieces[i].ExteriorCount > 0 && !HasMaterials(child, mesh, source)) return false;
+                if (_pieces[i].Mapped && !HasMaterials(child, mesh, source)) return false;
             }
             error = null;
             return true;

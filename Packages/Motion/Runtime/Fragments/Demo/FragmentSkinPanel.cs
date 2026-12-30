@@ -18,7 +18,8 @@ namespace Yu5h1Lib
             int bones = GetComponent<SkinnedMeshRenderer>().bones.Length;
             heading = gameObject.name.ToUpperInvariant() + "   /   Fragment lab";
             subtitle = $"SKINNED MESH     /     {bones} BONES     /     2 GROUPS";
-            controls = new FragmentLabControls(demo.Select, demo.Strike, demo.Push, demo.Replay, demo.ResetCharacter, DrawAnimation);
+            controls = new FragmentLabControls(demo.Select, demo.Strike, demo.Push, demo.Replay,
+                demo.ResetCharacter, DrawAnimation, demo.SelectCut);
         }
 
         private void LateUpdate() => controls.UpdateView(demo.IsBroken);
@@ -41,7 +42,7 @@ namespace Yu5h1Lib
             if (!demo || !demo.ShowControls || !demo.Effect) return;
             string state = demo.IsBroken ? "Released" : demo.Paused ? "Pinned" : "Playing";
             controls.Draw(demo.Effect, demo.Mode, demo.IsBroken, demo.HasBothGroups(), demo.LastError,
-                heading, subtitle, $"{state}    {demo.Phase:P0}", demo.Phase);
+                heading, subtitle, $"{state}    {demo.Phase:P0}", demo.Phase, demo.HasVoronoi ? demo.CutMethod : null);
         }
     }
 
@@ -49,6 +50,7 @@ namespace Yu5h1Lib
     internal sealed class FragmentLabControls
     {
         private readonly Func<FragmentCrateMode, bool> select;
+        private readonly Func<FragmentCutMethod, bool> selectCut;
         private readonly Func<bool> strike, replay;
         private readonly Func<int> push;
         private readonly Action reset;
@@ -65,9 +67,10 @@ namespace Yu5h1Lib
         private static readonly Color Muted = new(.66f, .77f, .85f);
 
         internal FragmentLabControls(Func<FragmentCrateMode, bool> select, Func<bool> strike, Func<int> push,
-            Func<bool> replay, Action reset, Action<float, float> drawSelector)
+            Func<bool> replay, Action reset, Action<float, float> drawSelector, Func<FragmentCutMethod, bool> selectCut)
         {
             this.select = select;
+            this.selectCut = selectCut;
             this.strike = strike;
             this.push = push;
             this.replay = replay;
@@ -121,7 +124,7 @@ namespace Yu5h1Lib
         }
 
         internal void Draw(FragmentEffect effect, FragmentCrateMode mode, bool broken, bool complete, string error,
-            string heading, string subtitle, string state, float progress)
+            string heading, string subtitle, string state, float progress, FragmentCutMethod? cut)
         {
             small ??= Label(12, true);
             text ??= Label(15, false);
@@ -165,6 +168,15 @@ namespace Yu5h1Lib
                     ? $"{effect.Data.PieceCount} MAIN    +    {effect.AdditionalGroups[0].Data.PieceCount} DETAIL"
                     : "GROUP DATA MISSING";
                 Caption(new Rect(x+15, 152, 205, 21), counts, small, Muted);
+                if (cut.HasValue)
+                {
+                    Fill(new Rect(x, 192, 228, 84), Navy);
+                    Caption(new Rect(x+15, 198, 198, 21), "CUT METHOD", small, Muted);
+                    if (Button(x+14, 224, 97, "Parallel", cut == FragmentCutMethod.Parallel))
+                        selectCut(FragmentCutMethod.Parallel);
+                    if (Button(x+117, 224, 97, "Voronoi", cut == FragmentCutMethod.Voronoi))
+                        selectCut(FragmentCutMethod.Voronoi);
+                }
                 if (!complete) error = "Rebuild the sample to restore both groups.";
                 if (!string.IsNullOrEmpty(error))
                 {

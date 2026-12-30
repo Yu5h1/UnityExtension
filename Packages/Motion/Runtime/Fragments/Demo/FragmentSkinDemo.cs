@@ -9,6 +9,9 @@ namespace Yu5h1Lib
     [RequireComponent(typeof(FragmentEffect), typeof(SkinnedMeshRenderer), typeof(UnityEngine.Animation))]
     public sealed class FragmentSkinDemo : MonoBehaviour
     {
+        [SerializeField, HideInInspector] private FragmentData generatedMain, generatedDetail;
+        [SerializeField, HideInInspector] private FragmentCutPair voronoi;
+        private FragmentCutPair parallel;
         private UnityEngine.Animation clips;
         private AnimationClip clip;
         private Action hideSource;
@@ -17,6 +20,8 @@ namespace Yu5h1Lib
         public FragmentEffect Effect { get; private set; }
         public SkinnedMeshRenderer Source { get; private set; }
         public FragmentCrateMode Mode { get; private set; } = FragmentCrateMode.Hybrid;
+        public FragmentCutMethod CutMethod { get; private set; }
+        public bool HasVoronoi { get; private set; }
         public FragmentPlayback Playback { get; private set; }
         public bool IsBroken => Playback.IsActive;
         public string LastError { get; private set; }
@@ -25,6 +30,17 @@ namespace Yu5h1Lib
         public float Phase { get; private set; }
         public bool Paused { get; private set; }
 
+#if UNITY_EDITOR
+        /// <summary>Enable switching only on the generated weighted character with both partitions intact.</summary>
+        public void SetVoronoi(FragmentGroupSettings[] groups)
+        {
+            var effect = GetComponent<FragmentEffect>();
+            generatedMain = effect.Data;
+            generatedDetail = effect.AdditionalGroups[0].Data;
+            voronoi = new FragmentCutPair(groups[0], groups[1]);
+        }
+#endif
+
         private void Awake()
         {
             Effect = GetComponent<FragmentEffect>();
@@ -32,7 +48,10 @@ namespace Yu5h1Lib
             clips = GetComponent<UnityEngine.Animation>();
             if (HasBothGroups())
             {
-                var secondary = Effect.AdditionalGroups[0].Motion;
+                parallel = FragmentCutPair.Capture(Effect);
+                HasVoronoi = generatedMain == parallel.Main.Data && generatedDetail == parallel.Detail.Data &&
+                    parallel.Matches(Source.sharedMesh) && voronoi.Matches(Source.sharedMesh);
+                var secondary = parallel.Detail.Motion;
                 Mode = Effect.Motion != secondary ? FragmentCrateMode.Hybrid :
                     secondary == FragmentMotion.PhysicsParticles ? FragmentCrateMode.PhysicsParticles :
                     FragmentCrateMode.Rigidbody;
@@ -103,6 +122,23 @@ namespace Yu5h1Lib
             else Paused = false;
         }
 
+        /// <summary>Keep the selected animation and exact pose, including a frozen hit, across a cut swap.</summary>
+        public bool SelectCut(FragmentCutMethod method)
+        {
+            if (striking) return false;
+            if (method == CutMethod) return true;
+            if (!HasVoronoi || method is not (FragmentCutMethod.Parallel or FragmentCutMethod.Voronoi))
+                return Fail("Choose a baked cut from the generated weighted character.");
+            var pair = method == FragmentCutMethod.Parallel ? parallel : voronoi;
+            if (!pair.Matches(Source.sharedMesh)) return Fail("Rebuild the sample to restore both groups.");
+            bool frozen = Paused;
+            ResetCharacter();
+            Paused = frozen;
+            pair.Apply(Effect, Mode);
+            CutMethod = method;
+            return true;
+        }
+
         public bool Select(FragmentCrateMode mode)
         {
             if (striking) return false;
@@ -113,10 +149,7 @@ namespace Yu5h1Lib
             ResetCharacter();
             Paused = frozen;
             Mode = mode;
-            Effect.Motion = mode == FragmentCrateMode.PhysicsParticles
-                ? FragmentMotion.PhysicsParticles : FragmentMotion.Physics3D;
-            Effect.AdditionalGroups[0].Motion = mode == FragmentCrateMode.Rigidbody
-                ? FragmentMotion.Physics3D : FragmentMotion.PhysicsParticles;
+            FragmentCutPair.SetMode(Effect, mode);
             return true;
         }
 

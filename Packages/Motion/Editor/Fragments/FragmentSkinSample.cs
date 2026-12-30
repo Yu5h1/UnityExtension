@@ -39,10 +39,11 @@ namespace Yu5h1Lib.EditorExtension
                 EditorUtility.SetDirty(inside);
                 AssetDatabase.SaveAssetIfDirty(inside);
             }
-            var groups = FragmentCutAuthoring.Bake(skin, inside, 24, folder);
-            groups[1].Motion = FragmentMotion.PhysicsParticles;
-            groups[1].ParticleWorld = world;
-            ConfigureDemo(skin, world, groups[0], groups[1]);
+            var cuts = new FragmentCutSample(folder, skin.name, skin, inside, 24, world);
+            FragmentCutSample.Reserve(world, cuts);
+            var demo = ConfigureDemo(skin, world, cuts.Parallel[0], cuts.Parallel[1]);
+            cuts.SetRecipe(demo.GetComponent<FragmentEffect>());
+            demo.SetVoronoi(cuts.Voronoi);
         }
 
         private static void Configure(string folder, SkinnedMeshRenderer skin, FragmentParticleWorld world)
@@ -63,7 +64,7 @@ namespace Yu5h1Lib.EditorExtension
             }
         }
 
-        private static void ConfigureDemo(SkinnedMeshRenderer skin, FragmentParticleWorld world,
+        private static FragmentSkinDemo ConfigureDemo(SkinnedMeshRenderer skin, FragmentParticleWorld world,
             FragmentGroupSettings body, FragmentGroupSettings small)
         {
             var effect = skin.gameObject.AddComponent<FragmentEffect>();
@@ -78,6 +79,7 @@ namespace Yu5h1Lib.EditorExtension
             effect.AdditionalGroups = new[] { small };
             var demo = skin.gameObject.AddComponent<FragmentSkinDemo>();
             demo.gameObject.AddComponent<FragmentSkinPanel>();
+            return demo;
         }
 
         /// <summary>Every triangle belongs to exactly one bone. Keep the source winding, normals and texture seams.</summary>

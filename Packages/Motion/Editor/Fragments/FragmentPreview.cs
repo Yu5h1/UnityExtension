@@ -31,6 +31,7 @@ namespace Yu5h1Lib.EditorExtension
         private readonly PreviewRenderUtility _view;
         private readonly List<Group> _groups = new();
         private readonly List<FragmentSkinPiece> _skins = new();
+        private readonly FragmentGeometry.Piece[] _cut;
         private bool _planar = true;
         private float _duration;
         private Bounds _bounds;
@@ -38,6 +39,53 @@ namespace Yu5h1Lib.EditorExtension
 
         internal Transform Root { get; }
         internal bool Playing { get; private set; }
+
+        /// <summary>Inspect a proposed cut in source space before creating any persistent assets.</summary>
+        internal FragmentPreview(Renderer renderer, Material inside, int count, FragmentCutMethod method, int seed)
+        {
+            if (FragmentSourceResolver.Resolve(renderer) is not IFragmentSource source ||
+                source.Asset is not Mesh mesh || !mesh || !mesh.isReadable)
+                throw new ArgumentException("Choose a readable source mesh.");
+            var slots = renderer.sharedMaterials;
+            if (slots.Length != mesh.subMeshCount || !inside || Array.Exists(slots, material => !material))
+                throw new ArgumentException("Assign the exterior and interior materials.");
+            Array.Resize(ref slots, slots.Length + 1);
+            slots[^1] = inside;
+            _view = new PreviewRenderUtility();
+            try
+            {
+                _cut = FragmentCutAuthoring.Cut(mesh, count, renderer is SkinnedMeshRenderer, method, seed);
+                Root = new GameObject("Cut preview") { hideFlags = HideFlags.HideAndDontSave }.transform;
+                _view.AddSingleGO(Root.gameObject);
+                _planar = false;
+                foreach (var piece in _cut)
+                {
+                    var filter = GameObjectUtility.Create<MeshFilter>(Root);
+                    filter.sharedMesh = piece.Mesh;
+                    filter.gameObject.AddComponent<MeshRenderer>().sharedMaterials = slots;
+                }
+                ArrangeCut(.3f, 0f);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        internal void ArrangeCut(float separation, float angle)
+        {
+            Root.localRotation = Quaternion.Euler(0f, angle, 0f);
+            for (int i = 0; i < _cut.Length; ++i)
+            {
+                var item = Root.GetChild(i);
+                item.localPosition = _cut[i].Center * (1f + separation);
+                var bounds = item.GetComponent<MeshRenderer>().bounds;
+                if (i == 0) _bounds = bounds;
+                else _bounds.Encapsulate(bounds);
+            }
+            Frame();
+        }
 
         public FragmentPreview(FragmentEffect effect, int seed)
         {
@@ -206,7 +254,7 @@ namespace Yu5h1Lib.EditorExtension
             if (rect.width < 1 || rect.height < 1)
                 return;
             var e = Event.current;
-            if (e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
+            if (_cut == null && e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
             {
                 var uv = Rect.PointToNormalized(rect, e.mousePosition);
                 var ray = _view.camera.ViewportPointToRay(new Vector3(uv.x, 1f - uv.y, 0));
@@ -234,6 +282,9 @@ namespace Yu5h1Lib.EditorExtension
             foreach (var skin in _skins) skin.Dispose();
             _skins.Clear();
             _view.Cleanup();
+            if (_cut != null)
+                foreach (var piece in _cut)
+                    if (piece.Mesh) UnityEngine.Object.DestroyImmediate(piece.Mesh);
         }
     }
 }

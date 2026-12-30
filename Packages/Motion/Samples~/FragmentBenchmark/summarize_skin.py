@@ -46,10 +46,15 @@ def load(paths):
     if len(paths) != 3:
         raise ValueError("Supply the three CSV files in starting-mode order (0, 1, 2).")
     timings, proofs = [], []
+    setups = set()
     expected = {(mode, pose) for mode in MODES for pose in (0.18, 0.68)}
     frames = {(run, frame) for run in range(4) for frame in range(100 if run == 3 else 120)}
     for i, path in enumerate(paths):
         log = path.with_suffix(".log").read_text(encoding="utf-8")
+        setup = [line for line in log.splitlines() if line.startswith("[SkinBench] ") and " fixed=" in line]
+        if len(setup) != 1 or " shots=True" in setup[0]:
+            raise ValueError(f"Missing hardware details or screenshot run for {path}")
+        setups.add(setup[0].rsplit(" first=", 1)[0])
         if "[SkinBench] Done errors=0" not in log or log.count("[SkinBench] Strike ") != 4:
             raise ValueError(f"Incomplete player log for {path}")
         batch = read(path)
@@ -83,6 +88,8 @@ def load(paths):
                 raise ValueError(f"Invalid character or motion in {path}: {mode}")
         timings.extend(batch)
         proofs.extend(proof)
+    if len(setups) != 1:
+        raise ValueError("Cannot mix hardware, versions, resolutions or cutting methods")
     if len({tuple(r.get(k) for k in CUT_COUNTS) for r in proofs}) != 1:
         raise ValueError("Cannot mix different characters, group layouts or cut topology")
     return timings, proofs

@@ -12,14 +12,19 @@ namespace Yu5h1Lib.EditorExtension
         {
             internal readonly Mesh Mesh;
             internal readonly Vector3 Center;
+            internal readonly double Volume;
+            // A negative entry encodes ~firstShellTriangle. Its corresponding vector is the uncentred
+            // source-space position of an interior Voronoi vertex, identical across all incident pieces.
             internal readonly int[] SourceTriangles;
             internal readonly Vector3[] Barycentrics;
             internal readonly int ExteriorVertexCount;
 
-            internal Piece(Mesh mesh, Vector3 center, int[] sourceTriangles, Vector3[] barycentrics, int exteriorVertexCount)
+            internal Piece(Mesh mesh, Vector3 center, int[] sourceTriangles, Vector3[] barycentrics, int exteriorVertexCount,
+                double volume)
             {
                 Mesh = mesh;
                 Center = center;
+                Volume = volume;
                 SourceTriangles = sourceTriangles;
                 Barycentrics = barycentrics;
                 ExteriorVertexCount = exteriorVertexCount;
@@ -84,7 +89,25 @@ namespace Yu5h1Lib.EditorExtension
                         if ((face.Cap != 0) != interior) continue;
                         var ring = face.Ring;
                         var normal = Vector3.zero;
-                        if (interior) normal[solid.Axis] = face.Cap;
+                        var u = Vector3.zero;
+                        var v = Vector3.zero;
+                        if (interior)
+                        {
+                            if (face.PlaneNormal.Equals(Vector3.zero))
+                            {
+                                normal[solid.Axis] = face.Cap;
+                                u[(solid.Axis + 1) % 3] = 1;
+                                v[(solid.Axis + 2) % 3] = 1;
+                            }
+                            else
+                            {
+                                var n = face.PlaneNormal;
+                                normal = n * face.Cap;
+                                var reference = Mathf.Abs(n.y) < .8f ? Vector3.up : Vector3.forward;
+                                u = Vector3.Cross(reference, n).normalized;
+                                v = Vector3.Cross(n, u);
+                            }
+                        }
                         else if (normals.Length == 0)
                         {
                             normal = Vector3.Cross(ring[1].Position - ring[0].Position, ring[2].Position - ring[0].Position);
@@ -98,7 +121,7 @@ namespace Yu5h1Lib.EditorExtension
                             positions.Add(point - center);
                             triangles?.Add(sample.Triangle);
                             barycentrics?.Add(weights);
-                            int offset = sample.Triangle * 3;
+                            int offset = sample.Triangle < 0 ? 0 : sample.Triangle * 3;
                             int a = indices[offset], b = indices[offset + 1], c = indices[offset + 2];
                             if (interior)
                             {
@@ -106,9 +129,7 @@ namespace Yu5h1Lib.EditorExtension
                                 tint?.Add(Color.white);
                                 if (basis != null)
                                 {
-                                    var tangent = new Vector4(0, 0, 0, face.Cap);
-                                    tangent[(solid.Axis + 1) % 3] = 1;
-                                    basis.Add(tangent);
+                                    basis.Add(new Vector4(u.x, u.y, u.z, face.Cap));
                                 }
                             }
                             else
@@ -128,12 +149,12 @@ namespace Yu5h1Lib.EditorExtension
                             {
                                 if (coords[i] == null) continue;
                                 var values = uv[i];
-                                Vector4 value = values == null ? Vector4.zero :
+                                Vector4 value = values == null || sample.Triangle < 0 ? Vector4.zero :
                                     values[a] * weights.x + values[b] * weights.y + values[c] * weights.z;
                                 if (i == 0 && interior)
                                 {
-                                    value.x = point[(solid.Axis + 1) % 3];
-                                    value.y = point[(solid.Axis + 2) % 3];
+                                    value.x = Vector3.Dot(point, u);
+                                    value.y = Vector3.Dot(point, v);
                                 }
                                 coords[i].Add(value);
                             }
@@ -168,7 +189,8 @@ namespace Yu5h1Lib.EditorExtension
                     mesh.subMeshCount = submeshes.Length;
                     for (int slot = 0; slot <= slots; slot++) mesh.SetTriangles(submeshes[slot], slot, false);
                     mesh.RecalculateBounds();
-                    return new Piece(mesh, center, triangles?.ToArray(), barycentrics?.ToArray(), exterior);
+                    return new Piece(mesh, center, triangles?.ToArray(), barycentrics?.ToArray(), exterior,
+                        System.Math.Abs(solid.SignedVolume));
                 }
                 catch
                 {

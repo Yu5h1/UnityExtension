@@ -16,12 +16,14 @@ namespace Yu5h1Lib.EditorExtension
         public static FragmentGroupSettings[] Bake(SkinnedMeshRenderer skin, Material inside,
             int targetPieces, string parent = "Assets") => Bake((Renderer)skin, inside, targetPieces, parent);
 
-        /// <summary>
-        ///   Save new mesh and prefab assets below an existing project folder. The first group holds the
-        ///   larger half by bounding volume. The second contains details. Both start with native 3D physics.
-        /// </summary>
+        /// <summary>Keep existing recipes on parallel slicing.</summary>
         public static FragmentGroupSettings[] Bake(Renderer renderer, Material inside,
-            int targetPieces, string parent = "Assets")
+            int targetPieces, string parent = "Assets") =>
+            Bake(renderer, inside, targetPieces, parent, FragmentCutMethod.Parallel, 1);
+
+        /// <summary>Save the larger half and details as two independent groups using native 3D physics.</summary>
+        public static FragmentGroupSettings[] Bake(Renderer renderer, Material inside,
+            int targetPieces, string parent, FragmentCutMethod method, int seed)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("Exit Play mode to cut a mesh.");
@@ -46,7 +48,7 @@ namespace Yu5h1Lib.EditorExtension
 
             bool skinned = renderer is SkinnedMeshRenderer;
             string folderName = skinned ? "Skin fragments" : "Mesh fragments";
-            var pieces = FragmentGeometry.Cut(source, targetPieces, skinned);
+            var pieces = Cut(source, targetPieces, skinned, method, seed);
             GameObject large = null, detail = null;
             string guid = null;
             try
@@ -57,7 +59,10 @@ namespace Yu5h1Lib.EditorExtension
                         FragmentSkinMap.WriteSourceMap(p.Mesh, p.SourceTriangles, p.Barycentrics, p.ExteriorVertexCount, true);
                 Array.Sort(pieces, (a, b) =>
                 {
-                    int order = Volume(b.Mesh.bounds.size).CompareTo(Volume(a.Mesh.bounds.size));
+                    // Keep legacy group membership. Irregular cells use their enclosed volume.
+                    int order = method == FragmentCutMethod.Parallel
+                        ? Volume(b.Mesh.bounds.size).CompareTo(Volume(a.Mesh.bounds.size))
+                        : b.Volume.CompareTo(a.Volume);
                     return order != 0 ? order : string.CompareOrdinal(a.Mesh.name, b.Mesh.name);
                 });
                 guid = AssetDatabase.CreateFolder(parent, folderName);
@@ -130,6 +135,14 @@ namespace Yu5h1Lib.EditorExtension
                 Capacity = 1
             };
         }
+
+        internal static FragmentGeometry.Piece[] Cut(Mesh source, int targetPieces, bool skinned,
+            FragmentCutMethod method, int seed) => method switch
+        {
+            FragmentCutMethod.Parallel => FragmentGeometry.Cut(source, targetPieces, skinned),
+            FragmentCutMethod.Voronoi => FragmentGeometry.CutVoronoi(source, targetPieces, skinned, seed),
+            _ => throw new ArgumentOutOfRangeException(nameof(method))
+        };
 
         private static float Volume(Vector3 size) => size.x * size.y * size.z;
 

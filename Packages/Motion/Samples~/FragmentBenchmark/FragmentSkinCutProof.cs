@@ -35,6 +35,7 @@ namespace Yu5h1Lib
             internal string name;
             internal readonly List<int> faces = new();
             internal readonly List<Vector3> bary = new();
+            internal FragmentSkinMap map;
             internal Material[] materials;
             internal Mesh template;
             internal Vector3[] rest, current;
@@ -50,6 +51,17 @@ namespace Yu5h1Lib
             internal Vertex(Segment piece, int index) => (this.piece, this.index) = (piece, index);
             internal Vector3 Rest => piece.rest[index];
             internal Vector3 Current => piece.current[index];
+
+            internal bool SameInteriorBinding(Vertex other)
+            {
+                int face = piece.faces[index];
+                if (face >= 0) return other.piece.faces[other.index] >= 0;
+                return face == other.piece.faces[other.index] && piece.bary[index].Equals(other.piece.bary[other.index]) &&
+                    piece.map.TryGetInteriorBinding(piece.index, index, out int a, out int b, out int c, out int d, out var w) &&
+                    other.piece.map.TryGetInteriorBinding(other.piece.index, other.index,
+                        out int e, out int f, out int g, out int h, out var v) &&
+                    a == e && b == f && c == g && d == h && w.Equals(v);
+            }
         }
 
         private sealed class Cap
@@ -121,14 +133,14 @@ namespace Yu5h1Lib
                 var mesh = child.GetComponent<MeshFilter>().sharedMesh;
                 var p = new Segment
                 {
-                    group = group, index = i, name = child.name, template = mesh,
+                    group = group, index = i, name = child.name, template = mesh, map = data.SkinMap,
                     materials = child.GetComponent<MeshRenderer>().sharedMaterials,
                     rest = mesh.vertices, current = new Vector3[mesh.vertexCount]
                 };
                 pieces.Add(p);
                 if (!FragmentSkinMap.TryReadSourceMap(mesh, p.faces, p.bary, out int exterior, out bool fit) ||
                     !fit || p.faces.Count != mesh.vertexCount || p.bary.Count != mesh.vertexCount ||
-                    exterior <= 0 || exterior > mesh.vertexCount)
+                    exterior < 0 || exterior > mesh.vertexCount || p.map == null)
                     throw new InvalidOperationException($"{p.name} needs a complete mapped skin and fitParticleProxy.");
                 if (mesh.subMeshCount != materials.Length + 1 || p.materials.Length != mesh.subMeshCount)
                     throw new InvalidOperationException($"{p.name} needs every source material and a final cap slot.");
@@ -146,10 +158,23 @@ namespace Yu5h1Lib
                 {
                     int face = p.faces[v];
                     Vector3 w = p.bary[v];
+                    p.rest[v] = matrix.MultiplyPoint3x4(p.rest[v]);
+                    if (face < 0)
+                    {
+                        if (v < exterior || ~face >= slots.Length ||
+                            !p.map.TryGetInteriorBinding(i, v, out int a, out int b, out int c, out int d, out var t) ||
+                            (uint)a >= bind.Length || (uint)b >= bind.Length || (uint)c >= bind.Length || (uint)d >= bind.Length ||
+                            !(Mathf.Abs(Vector3.Dot(bind[d] - bind[a], Vector3.Cross(bind[b] - bind[a], bind[c] - bind[a]))) > 0f) ||
+                            !(Mathf.Min(Mathf.Min(t.x, t.y), Mathf.Min(t.z, t.w)) >= 0f &&
+                                Mathf.Abs(t.x + t.y + t.z + t.w - 1f) <= MapLimit))
+                            throw new InvalidOperationException($"{p.name} vertex {v} has an invalid interior binding.");
+                        Difference(p.rest[v], w, p.name, v);
+                        Difference(w, Expected(p, v, bind), p.name, v);
+                        continue;
+                    }
                     if ((uint)face >= slots.Length || !float.IsFinite(w.sqrMagnitude) ||
                         Mathf.Min(w.x, Mathf.Min(w.y, w.z)) < -MapLimit || Mathf.Abs(w.x + w.y + w.z - 1f) > MapLimit)
                         throw new InvalidOperationException($"{p.name} vertex {v} has invalid source face {face} or weights {w:F7}.");
-                    p.rest[v] = matrix.MultiplyPoint3x4(p.rest[v]);
                     Difference(p.rest[v], Expected(p, v, bind), p.name, v);
                     if (v >= exterior) continue;
                     int k = face * 3;
@@ -214,10 +239,11 @@ namespace Yu5h1Lib
             {
                 if (!copies.TryGetValue(p.rest[v], out int first))
                 {
-                    if (v >= exterior) throw new InvalidOperationException($"{p.name} cap vertex {v} has no exterior copy.");
+                    if (v >= exterior && p.faces[v] >= 0)
+                        throw new InvalidOperationException($"{p.name} cap vertex {v} has no exterior copy.");
                     copies.Add(p.rest[v], first = v);
                 }
-                else seams.Add((new Vertex(p, v), new Vertex(p, first)));
+                else AddSeam(new Vertex(p, v), new Vertex(p, first));
                 canonical[v] = first;
             }
             var edges = new HashSet<(int from, int to)>();
@@ -236,6 +262,13 @@ namespace Yu5h1Lib
 
         private static bool Near(Vector3 a, Vector3 b) => (a - b).sqrMagnitude <= MapLimit * MapLimit;
 
+        private void AddSeam(Vertex a, Vertex b)
+        {
+            if (!a.SameInteriorBinding(b))
+                throw new InvalidOperationException($"Interior seam {a.piece.name} / {b.piece.name} has inconsistent skin weights.");
+            seams.Add((a, b));
+        }
+
         private void PairCaps()
         {
             foreach (var a in caps)
@@ -251,7 +284,7 @@ namespace Yu5h1Lib
                             !Near(a.points[1].Rest, b.points[(k + 2) % 3].Rest) ||
                             !Near(a.points[2].Rest, b.points[(k + 1) % 3].Rest)) continue;
                         if (b.points[0].piece.group != owner.group) ++crossGroup;
-                        for (int j = 0; j < 3; ++j) seams.Add((a.points[j], b.points[(k + 3 - j) % 3]));
+                        for (int j = 0; j < 3; ++j) AddSeam(a.points[j], b.points[(k + 3 - j) % 3]);
                         a.paired = b.paired = true;
                         break;
                     }
@@ -313,6 +346,12 @@ namespace Yu5h1Lib
 
         private Vector3 Expected(Segment p, int v, Vector3[] source)
         {
+            if (p.faces[v] < 0)
+            {
+                if (!p.map.TryGetInteriorBinding(p.index, v, out int a, out int b, out int c, out int d, out var weights))
+                    throw new InvalidOperationException($"{p.name} vertex {v} has no tetrahedron.");
+                return source[a] * weights.x + source[b] * weights.y + source[c] * weights.z + source[d] * weights.w;
+            }
             int k = p.faces[v] * 3;
             Vector3 w = p.bary[v];
             return source[indices[k]] * w.x + source[indices[k + 1]] * w.y + source[indices[k + 2]] * w.z;

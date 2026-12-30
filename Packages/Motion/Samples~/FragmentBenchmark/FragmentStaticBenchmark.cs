@@ -27,6 +27,7 @@ namespace Yu5h1Lib
         private string path;
         private int first, errors, rendered, total, gpu, caps;
         private bool shots;
+        private FragmentCutMethod method;
         private StreamWriter frames, proof;
         private double warm, firstHit;
         private float poseError;
@@ -58,6 +59,7 @@ namespace Yu5h1Lib
             runner.path = args[flag + 1];
             runner.first = start;
             runner.shots = Array.IndexOf(args, "-fragmentStaticShots") >= 0;
+            if (Array.IndexOf(args, "-fragmentVoronoi") >= 0) runner.method = FragmentCutMethod.Voronoi;
             runner.Open(SceneManager.GetActiveScene(), LoadSceneMode.Single);
             SceneManager.sceneLoaded += runner.Open;
         }
@@ -129,7 +131,7 @@ namespace Yu5h1Lib
             proof.WriteLine("model,mode,primary,secondary,gpu,cap_faces,pose_error_mm,warm_ms,first_hit_ms," +
                 "moved,raised,min_center_mm,steps,readback_steps,active,reused,captures,refits,first");
             Debug.Log($"[StaticBench] {Application.unityVersion} {SystemInfo.processorType} {SystemInfo.graphicsDeviceName} " +
-                $"{SystemInfo.graphicsDeviceType} {Screen.width}x{Screen.height} fixed=0.02 first={first} shots={shots}");
+                $"{SystemInfo.graphicsDeviceType} {Screen.width}x{Screen.height} method={method} fixed=0.02 first={first} shots={shots}");
             for (int i = 0; i < 6; ++i)
             {
                 if (i > 0) yield return SceneManager.LoadSceneAsync(0);
@@ -140,7 +142,8 @@ namespace Yu5h1Lib
                 for (int frame = 0; frame < 16; ++frame) yield return null;
                 int model = i / 3;
                 var mode = (FragmentCrateMode)((first + model + i) % 3);
-                Check(demo.SelectModel(Models[model]) && demo.Select(mode), demo.LastError);
+                Check(demo.SelectCut(method) && demo.CutMethod == method &&
+                    demo.SelectModel(Models[model]) && demo.Select(mode), demo.LastError);
                 Configure(model, mode);
                 long start = Stopwatch.GetTimestamp();
                 effect.enabled = true;
@@ -426,6 +429,34 @@ namespace Yu5h1Lib
                 yield return null;
             }
             Return();
+            if (demo.HasVoronoi)
+            {
+                foreach (var model in new[] { 0, 1 })
+                {
+                    Check(demo.SelectModel(Models[model]) && demo.Select(FragmentCrateMode.Hybrid), demo.LastError);
+                    Configure(model, FragmentCrateMode.Hybrid);
+                    Check(demo.Strike(), demo.LastError);
+                    Inspect(model, false);
+                    yield return null;
+                    var original = effect.Data;
+                    foreach (var next in new[] { method == FragmentCutMethod.Parallel
+                        ? FragmentCutMethod.Voronoi : FragmentCutMethod.Parallel, method })
+                    {
+                        var old = demo.Playback;
+                        var detail = effect.AdditionalGroups[0].Data;
+                        Check(demo.SelectCut(next) && demo.CutMethod == next && !old.IsActive && !demo.IsBroken &&
+                            demo.Source.enabled && world.ActiveCount == 0 && !roots[0].activeSelf && !roots[1].activeSelf &&
+                            detail != effect.AdditionalGroups[0].Data && (original == effect.Data) == (next == method),
+                            "Cut switch did not replace both groups cleanly.");
+                        Configure(model, FragmentCrateMode.Hybrid);
+                        Check(demo.Strike(), demo.LastError);
+                        Inspect(model, false);
+                        yield return null;
+                    }
+                    Return();
+                }
+                Debug.Log("[StaticBench] Cut round trips OK");
+            }
             Debug.Log("[StaticBench] Switch Vessel/Basalt/Vessel OK");
         }
 

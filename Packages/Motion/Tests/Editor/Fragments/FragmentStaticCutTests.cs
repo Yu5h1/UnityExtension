@@ -125,6 +125,59 @@ namespace Yu5h1Lib.Tests
         }
 
         [Test]
+        public void VoronoiCutPreviewAndReopenKeepSeedIndependentOfPlayback()
+        {
+            var recipe = new SerializedObject(effect);
+            Assert.AreEqual((int)FragmentCutMethod.Parallel, recipe.FindProperty("_cutMethod").intValue);
+            int motionSeed = recipe.FindProperty("_seed").intValue;
+            const int count = 8, seed = 1234;
+            var transient = new List<Mesh>();
+            using (var proposed = new FragmentPreview(source, inside, count, FragmentCutMethod.Voronoi, seed))
+            {
+                proposed.ArrangeCut(0f, 90f);
+                Assert.AreEqual(count, proposed.Root.childCount);
+                foreach (Transform item in proposed.Root)
+                {
+                    var part = item.GetComponent<MeshFilter>().sharedMesh;
+                    Assert.IsFalse(EditorUtility.IsPersistent(part));
+                    Assert.AreEqual(inside, item.GetComponent<MeshRenderer>().sharedMaterials.Last());
+                    transient.Add(part);
+                }
+            }
+            Assert.IsTrue(transient.All(x => !x));
+            Assert.IsFalse(effect.Data);
+            Assert.AreEqual(0, AssetDatabase.GetSubFolders(folder).Length);
+            inspector.CutAndAssign(source, inside, count, folder, FragmentCutMethod.Voronoi, seed);
+            var main = effect.Data;
+            var detail = effect.AdditionalGroups.Single().Data;
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                inspector.CutAndAssign(source, inside, count, folder, (FragmentCutMethod)999, 42));
+            Assert.AreSame(main, effect.Data);
+            Assert.AreSame(detail, effect.AdditionalGroups.Single().Data);
+            Assert.AreEqual(1, AssetDatabase.GetSubFolders(folder).Length);
+            string path = folder + "/Voronoi.prefab";
+            var prefab = PrefabUtility.SaveAsPrefabAsset(source.gameObject, path);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var loaded = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<FragmentEffect>();
+            Assert.IsTrue(prefab);
+            var saved = new SerializedObject(loaded);
+            Assert.AreEqual((int)FragmentCutMethod.Voronoi, saved.FindProperty("_cutMethod").intValue);
+            Assert.AreEqual(count, saved.FindProperty("_cutPieces").intValue);
+            Assert.AreEqual(seed, saved.FindProperty("_cutSeed").intValue);
+            Assert.AreEqual(inside, saved.FindProperty("_cutInterior").objectReferenceValue);
+            Assert.AreEqual(motionSeed, saved.FindProperty("_seed").intValue);
+            Assert.IsNull(FragmentEffectEditor.ValidatePreview(loaded));
+            var areas = new float[3];
+            using var preview = new FragmentPreview(loaded, motionSeed);
+            Assert.AreEqual(count, preview.Root.childCount);
+            foreach (Transform part in preview.Root)
+                CheckSection(part.GetComponent<MeshFilter>().sharedMesh, part.localPosition, areas, false);
+            Assert.AreEqual(16f, areas[0], .0001f);
+            Assert.AreEqual(24f, areas[1], .0001f);
+            Assert.Greater(areas[2], 0f);
+        }
+
+        [Test]
         public void FailedSecondBakeRollsBackNewAssetsAndKeepsBothExistingGroups()
         {
             inspector.CutAndAssign(source, inside, 2, folder);
@@ -207,7 +260,7 @@ namespace Yu5h1Lib.Tests
             return box;
         }
 
-        private static void CheckSection(Mesh output, Vector3 center, float[] areas)
+        private static void CheckSection(Mesh output, Vector3 center, float[] areas, bool parallel = true)
         {
             var points = output.vertices;
             Assert.AreEqual(3, output.GetVertexAttributeDimension(VertexAttribute.TexCoord6));
@@ -216,7 +269,10 @@ namespace Yu5h1Lib.Tests
             var uv7 = new List<Vector4>();
             output.GetUVs(6, uv6);
             output.GetUVs(7, uv7);
-            for (int v = 0; v < points.Length; v++)
+            // Pure interior points have no exterior UV payload.
+            var vertices = parallel ? Enumerable.Range(0, points.Length) :
+                output.GetTriangles(0).Concat(output.GetTriangles(1)).Distinct();
+            foreach (int v in vertices)
             {
                 var p = points[v] + center;
                 Assert.Less((p - uv6[v]).magnitude, .00001f);
@@ -225,13 +281,13 @@ namespace Yu5h1Lib.Tests
             for (int slot = 0; slot < areas.Length; slot++)
             {
                 var ids = output.GetTriangles(slot);
-                Assert.IsNotEmpty(ids);
+                if (parallel || slot == 2) Assert.IsNotEmpty(ids);
                 for (int i = 0; i < ids.Length; i += 3)
                 {
                     var p = points[ids[i]];
                     var cross = Vector3.Cross(points[ids[i + 1]] - p, points[ids[i + 2]] - p);
                     areas[slot] += cross.magnitude * .5f;
-                    if (slot == 2)
+                    if (parallel && slot == 2)
                     {
                         Assert.AreEqual(0f, p.x + center.x, .00001f);
                         Assert.Less(cross.x * center.x, 0);

@@ -18,9 +18,9 @@ namespace Yu5h1Lib.EditorExtension
         private string _validation;
         private bool _checkInputs = true;
         private GameObject _chooseFrom;
-        private int _pieceGoal = 24;
-        private Material _interior;
         private bool _cutExpanded;
+        private FragmentPreview _cutPreview;
+        private float _separation = .3f, _rotation;
         private readonly Dictionary<string, Vector2Int> _grids = new();
 
         private void OnEnable()
@@ -37,6 +37,7 @@ namespace Yu5h1Lib.EditorExtension
             EditorApplication.hierarchyChanged -= Invalidate;
             Undo.undoRedoPerformed -= ResetPreview;
             EditorApplication.playModeStateChanged -= PlayModeChanged;
+            ClearCut();
             Restore();
             base.OnDisable();
         }
@@ -45,8 +46,15 @@ namespace Yu5h1Lib.EditorExtension
 
         private void ResetPreview()
         {
+            ClearCut();
             Restore();
             Invalidate();
+        }
+
+        private void ClearCut()
+        {
+            _cutPreview?.Dispose();
+            _cutPreview = null;
         }
 
         private void Restore()
@@ -355,11 +363,49 @@ namespace Yu5h1Lib.EditorExtension
         private void DrawGeometryCut(Renderer renderer)
         {
             _cutExpanded = EditorGUILayout.Foldout(_cutExpanded, "Cut by Geometry", true);
-            if (!_cutExpanded) return;
-            EditorGUILayout.HelpBox("Use a closed, readable mesh. Each separate shell starts as a piece. Parallel cuts add pieces until the target is reached or exceeded.", MessageType.Info);
-            _pieceGoal = Mathf.Max(2, EditorGUILayout.IntField("Target Pieces", _pieceGoal));
-            _interior = (Material)EditorGUILayout.ObjectField("Interior Material", _interior, typeof(Material), false);
-            using var disabled = new EditorGUI.DisabledScope(!_interior || serializedObject.isEditingMultipleObjects);
+            if (!_cutExpanded)
+            {
+                ClearCut();
+                return;
+            }
+            var method = Field("_cutMethod");
+            var count = Field("_cutPieces");
+            var seed = Field("_cutSeed");
+            var interior = Field("_cutInterior");
+            EditorGUILayout.PropertyField(method, new GUIContent("Method"));
+            bool voronoi = method.intValue == (int)FragmentCutMethod.Voronoi;
+            EditorGUILayout.HelpBox("Use a closed, readable mesh. Separate shells can increase the final count. " +
+                (voronoi ? "Cut Seed controls irregular cells independently of launch motion."
+                         : "Each shell is sliced by parallel planes."), MessageType.Info);
+            EditorGUILayout.PropertyField(count, new GUIContent("Target Pieces"));
+            if (voronoi) EditorGUILayout.PropertyField(seed);
+            EditorGUILayout.PropertyField(interior, new GUIContent("Interior Material"));
+            using var disabled = new EditorGUI.DisabledScope(!interior.objectReferenceValue || serializedObject.isEditingMultipleObjects);
+            if (GUILayout.Button(_cutPreview == null ? "Preview Cut" : "Close Cut Preview"))
+            {
+                if (_cutPreview != null) ClearCut();
+                else
+                {
+                    if (serializedObject.ApplyModifiedProperties()) ResetPreview();
+                    try
+                    {
+                        _cutPreview = new FragmentPreview(renderer, (Material)interior.objectReferenceValue,
+                            count.intValue, (FragmentCutMethod)method.intValue, seed.intValue);
+                        _cutPreview.ArrangeCut(_separation, _rotation);
+                        _issue = null;
+                    }
+                    catch (Exception e) { ClearCut(); _issue = e.Message; }
+                }
+            }
+            if (_cutPreview != null)
+            {
+                EditorGUILayout.LabelField($"Source mesh   /   {_cutPreview.Root.childCount} pieces", EditorStyles.miniLabel);
+                _cutPreview.Draw(GUILayoutUtility.GetRect(1, 200, GUILayout.ExpandWidth(true)));
+                EditorGUI.BeginChangeCheck();
+                _separation = EditorGUILayout.Slider("Separation", _separation, 0f, 1f);
+                _rotation = EditorGUILayout.Slider("Rotation", _rotation, -180f, 180f);
+                if (EditorGUI.EndChangeCheck()) _cutPreview.ArrangeCut(_separation, _rotation);
+            }
             if (!GUILayout.Button("Cut and Bake Two Groups")) return;
             serializedObject.ApplyModifiedProperties();
             if ((targetObject.Data || targetObject.PiecesRoot || targetObject.AdditionalGroups.Length != 0) &&
@@ -368,7 +414,8 @@ namespace Yu5h1Lib.EditorExtension
                     "Replace groups", "Cancel")) return;
             try
             {
-                CutAndAssign(renderer, _interior, _pieceGoal, "Assets");
+                CutAndAssign(renderer, (Material)interior.objectReferenceValue, count.intValue, "Assets",
+                    (FragmentCutMethod)method.intValue, seed.intValue);
                 _issue = null;
                 _cutExpanded = false;
                 Invalidate();
@@ -378,11 +425,14 @@ namespace Yu5h1Lib.EditorExtension
         }
 
         /// <summary>Persist both groups before changing references. Preserve any explicit adapter on the source.</summary>
-        internal void CutAndAssign(Renderer renderer, Material interior, int count, string folder)
+        internal void CutAndAssign(Renderer renderer, Material interior, int count, string folder,
+            FragmentCutMethod method = FragmentCutMethod.Parallel, int seed = 1)
         {
+            ClearCut();
             Restore();
-            var groups = FragmentCutAuthoring.Bake(renderer, interior, count, folder);
+            var groups = FragmentCutAuthoring.Bake(renderer, interior, count, folder, method, seed);
             Undo.RecordObject(targetObject, "Assign geometric fragment groups");
+            targetObject.SetCutRecipe(method, count, seed, interior);
             targetObject.Data = groups[0].Data;
             targetObject.Motion = groups[0].Motion;
             targetObject.PiecesRoot = groups[0].PiecesRoot;

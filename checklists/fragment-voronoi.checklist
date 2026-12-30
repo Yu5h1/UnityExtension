@@ -1,0 +1,45 @@
+# 共用 Parallel 與 Voronoi 切割
+
+Current round: `Packages/Motion/Documentation/FragmentVoronoi.md#驗證結果`.
+Needs: unity-editor
+
+核准 A～H。以 UnityExtension 87e6d2c、KFC 9cc5c88 為基準，幾何、蒙皮與展示三組互審，主端整合 Inspector、隔離測試與交付。
+
+- [x] **1. A～C 共用切割與封口**
+  Outcome: 平行切割結果相容，Voronoi 能以指定亂數種子產生可重建的不規則實體。
+  Checks:
+    - [x] **幾何驗證**
+      - Action: 比較固定與不同種子，檢查切面、體積、連通性與無效輸入。
+      - Expect: 每片有厚度且閉合，保有外面與封口材質，輸入失敗無部分產物。
+      - Observed: 內部交點不屬於原始外皮，斜截面還須保留兩側完全相反的三角面。
+      - Resolved: 共享切面與切點，使用閉體索引和未置中的位置記錄內點。固定種子、凹形連通性、體積、封口、外表與無效輸入測試皆通過。
+
+- [x] **2. D～F Inspector、Kiln 與 Vector**
+  Depends on: 1.
+  Outcome: 兩種 Renderer 保留製作參數，兩個展示可切換已烘焙的資料，動畫內點貼合。
+  Checks:
+    - [x] **接線、姿勢與回收**
+      - Action: 重開展示場景，測試單一元件多群組、相鄰片內點重建、切換和回收。
+      - Expect: 每次只有兩群生效，切法切換不殘留活動碎片，既有手切與平行切割資料可用。
+      - Observed: Kiln 每個模型兩種切法各 16 片，Vector 目標 24 片，Voronoi 實得 26 片。
+      - Resolved: 按產出的片數設定兩群預算。真實角色四片共用內點，跨組與純內片另測。飛散中往返切法和定格均通過，兩種切法姿勢掃描最大偏差 0.000137 mm。
+
+- [x] **3. G 三模式驗證**
+  Depends on: 2.
+  Outcome: 量測兩切法的 Rigidbody、Physics Particles 和 Hybrid。
+  Checks:
+    - [x] **效能與穩定性**
+      - Action: 輪換首個模式，收集一般播放、反覆擊破、池重用、GPU 步進與讀回結果及畫面。
+      - Expect: 每組可重用，回收後活動數為零，區分整幀、觸發成本與姿勢誤差。
+      - Observed: 同一硬體上一般播放和每幀重播的排名有差，讀回 p95 為 3 步。
+      - Resolved: 12 次輪換啟動共 33,120 個計時幀，各組都有位移與二次受力，回收後活動數 0。一般播放 Rigidbody 的整幀 p95 最低，Vector 連續重播為 Physics Particles 較低。
+
+- [x] **4. H 回歸與驗收文件**
+  Depends on: 1, 2, 3.
+  Outcome: 既有入口相容，文件可照做。
+  Checks:
+    - [x] **交叉驗收**
+      - Action: 執行編輯、播放與舊資產回歸，核對 UnityExtension 和 KFC 的入口與數字。
+      - Expect: 測試通過，記錄可重現步驟、限制與量測條件。
+      - Observed: 兩版 Unity 編譯通過。舊版木箱、Kiln、Vector 均能載入，原展示場景無切法資料。
+      - Resolved: 維持舊入口及預設 Parallel，舊版 Kiln、Vector 各另建置並通過三種模式。EditMode 226/226、PlayMode 28/28，三組完成交叉驗收，文件列出實際片數、四點綁定測試範圍與量測方法。

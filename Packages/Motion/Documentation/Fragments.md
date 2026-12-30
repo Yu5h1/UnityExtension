@@ -41,6 +41,8 @@
 
 ## 自動切割封閉模型
 
+**[比較 Parallel 與 Voronoi](FragmentVoronoi.md)**　Kiln 和 Vector 在 Play Mode 可切換兩套預切資料。舊場景可照常播放。要試兩種切法，請從選單另建範例。
+
 **[陶罐與玄武岩範例](FragmentStaticPerformance.md)**　儲存場景 → **Tools → Yu5h1Lib → Fragments → Create Static Mesh Sample** → **Play**。切換 **Vessel** 和 **Basalt**，按 **Break** 檢查切面。動畫角色則看 [Vector](FragmentCutPerformance.md)。
 
 | 來源 | 指定方式 | 擊破時 |
@@ -49,12 +51,12 @@
 | SkinnedMeshRenderer | 指定有骨骼權重或 Blend Shapes 的 Mesh | 共用一次姿勢取樣並重建每片外表與封口 |
 
 1. 退出 Play Mode，在完整外觀加入 **Fragment Effect** → **Source** 指定上表的 Renderer。啟用來源網格的 **Read/Write**，每個三角形 submesh 各指定一個已儲存的外表材質。先把負尺度、不等比縮放及剪切烘進幾何。
-2. 展開 **Cut by Geometry** → **Target Pieces** 輸入目標片數（初始為 24）→ **Interior Material** 指定切面材質，建議先用不透明的對比色。
+2. 展開 **Cut by Geometry**，在 **Method** 選 **Parallel**（平行剖切，舊設定的預設值）或 **Voronoi**（立體不規則碎裂）。設定 **Target Pieces**（初始 24）及獨立的 **Interior Material**。Voronoi 的 **Cut Seed** 只控制形狀。按 **Preview Cut**，拖曳 **Separation** 和 **Rotation** 先看原始網格的切口與實際片數。這一步只建立暫存網格。
 3. 按 **Cut and Bake Two Groups**。如已有配置，確認後只替換元件上的群組與必要的物理預算。生成器把網格、預切 prefab 和烘焙資料存進 Assets 下新建的 `Mesh fragments` 或 `Skin fragments` 資料夾，保留舊資產、來源、事件與粒子世界。取消或切割失敗會保留原接線。
-4. 檢查 **Primary group** 和附加組。切片依局部包圍盒體積排序，較大的一半在主組，兩組預設都用 **Physics 3D**。要做 Hybrid，在附加組選 **Physics Particles** 並指定同場景的 **Particle World**。要用全粒子，兩組都切換並指定同一個世界，確認容量足夠。
+4. 檢查 **Primary group** 和附加組。Parallel 依局部包圍盒體積排序，Voronoi 依封閉幾何的體積排序，較大的一半在主組，兩組預設都用 **Physics 3D**。要做 Hybrid，在附加組選 **Physics Particles** 並指定同場景的 **Particle World**。要用全粒子，兩組都切換並指定同一個世界，確認容量足夠。
 5. **Preview → Assembled** 比對外表。再進入 Play Mode 檢查內面、接縫與回收。動畫角色要等姿勢更新後才命中。自訂物件需由遊戲觸發播放及隱藏來源，範例的按鈕只屬於展示場景。
 
-自動切割先按位置配對每條邊，分離封閉體。每個閉體起算一片，沿原始最長軸做平行切割，達到目標即停止。一次切割可能產生多個獨立區塊，實際數量可能多於目標。原本獨立的小物件可以沒有切面。最後一個材質槽留給封口，未切到時保持空槽。編輯來源網格或需要更換切面材質時請重新切割。
+自動切割先按位置配對每條邊，分離封閉體。每個閉體起算一片，Parallel 沿原始最長軸切割。Voronoi 依閉體體積分配種子，取相鄰種子的垂直平分面切開，單一閉體上限為 128 個種子。一次切割可能產生多個獨立區塊，實際數量可能多於目標。原本獨立的小物件可以沒有切面。最後一個材質槽留給封口，未切到時保持空槽。調整參數後須再次烘焙才會替換群組。編輯來源網格或需要更換切面材質時請重新切割。
 
 使用前先修正開口、反向、非流形或重合的面。焊接處位置須相同，蒙皮模型另要求骨骼權重與 Blend Shape 位移一致。無法安全封口的巢狀洞或交叉輪廓會拒絕切割。保留外表材質、法線、切線、頂點色及 2 至 4 分量的 UV。靜態網格保留 UV0～7，蒙皮網格保留 UV0～5，需空出 UV6、UV7 保存來源對應。新增外表頂點的 UV 採插值，沒有重新展開光照貼圖。每片用單一置中盒近似碰撞範圍。
 

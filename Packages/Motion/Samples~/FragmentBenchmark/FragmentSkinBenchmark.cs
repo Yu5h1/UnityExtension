@@ -25,6 +25,7 @@ namespace Yu5h1Lib
         private string path;
         private int first, errors, rendered;
         private bool shots, cuts;
+        private FragmentCutMethod method;
         private FragmentSkinCutProof cut;
         private StreamWriter log, proof;
         private Mesh snapshot;
@@ -61,6 +62,11 @@ namespace Yu5h1Lib
             runner.first = first;
             runner.shots = Array.IndexOf(args, "-fragmentSkinShots") >= 0;
             runner.cuts = Array.IndexOf(args, "-fragmentSkinCuts") >= 0;
+            if (Array.IndexOf(args, "-fragmentVoronoi") >= 0)
+            {
+                runner.cuts = true;
+                runner.method = FragmentCutMethod.Voronoi;
+            }
             DelayPrewarm(SceneManager.GetActiveScene(), LoadSceneMode.Single);
             SceneManager.sceneLoaded += DelayPrewarm;
         }
@@ -130,7 +136,7 @@ namespace Yu5h1Lib
                 "warm_ms,first_ms,first_skin_ms,moved,raised,min_center_y_m,steps,readback,active,first_mode" +
                 (cuts ? FragmentSkinCutProof.Header : ""));
             Debug.Log($"[SkinBench] {Application.unityVersion} {SystemInfo.processorType} {SystemInfo.graphicsDeviceName} " +
-                $"{SystemInfo.graphicsDeviceType} {Screen.width}x{Screen.height} fixed={Step} first={first}");
+                $"{SystemInfo.graphicsDeviceType} {Screen.width}x{Screen.height} method={method} shots={shots} fixed={Step} first={first}");
             for (int i = 0; i < 6; ++i)
             {
                 if (i != 0) yield return SceneManager.LoadSceneAsync(0);
@@ -148,6 +154,7 @@ namespace Yu5h1Lib
                 effect = demo.Effect;
                 world = effect.ParticleWorld;
                 for (int frame = 0; frame < 16; ++frame) yield return null;
+                Check(demo.SelectCut(method) && demo.CutMethod == method, "Missing requested cut.");
                 var test = Verify(mode, pose, i == 0);
                 while (test.MoveNext()) yield return test.Current;
                 Check(errors == 0, "Error during proof.");
@@ -165,6 +172,7 @@ namespace Yu5h1Lib
                 demo.Effect.GetAvailableCount(0) == 1 && demo.Effect.GetAvailableCount(1) == 1, "Hybrid startup failed.");
             effect = demo.Effect;
             world = effect.ParticleWorld;
+            Check(demo.SelectCut(method) && demo.CutMethod == method, "Missing cut after warm startup.");
             if (cuts) cut = new FragmentSkinCutProof(demo);
             int minor = effect.AdditionalGroups[0].Data.PieceCount;
             Check(effect.Data.PieceCount + minor == total, "Changed group sizes after startup.");
@@ -195,7 +203,39 @@ namespace Yu5h1Lib
             {
                 var sweep = SweepClips(minor);
                 while (sweep.MoveNext()) yield return sweep.Current;
+                if (demo.HasVoronoi)
+                {
+                    var swap = SwitchCuts();
+                    while (swap.MoveNext()) yield return swap.Current;
+                }
             }
+        }
+
+        private IEnumerator SwitchCuts()
+        {
+            var original = effect.Data;
+            Check(demo.Select(FragmentCrateMode.Hybrid) && demo.SelectClip("Strike") && demo.SamplePose(.44f), demo.LastError);
+            var pose = Capture();
+            Check(demo.Strike(), demo.LastError);
+            foreach (var next in new[] { method == FragmentCutMethod.Parallel
+                ? FragmentCutMethod.Voronoi : FragmentCutMethod.Parallel, method })
+            {
+                yield return null;
+                var old = demo.Playback;
+                var detail = effect.AdditionalGroups[0].Data;
+                Check(demo.SelectCut(next) && demo.Mode == FragmentCrateMode.Hybrid && demo.CutMethod == next &&
+                    !old.IsActive && !demo.IsBroken && demo.Source.enabled && world.ActiveCount == 0 &&
+                    demo.Paused && demo.ClipName == "Strike" && demo.Phase == .44f && Distance(pose, Capture()) < .0001f &&
+                    detail != effect.AdditionalGroups[0].Data && (original == effect.Data) == (next == method),
+                    "Cut switch lost the frozen pose, leaked a group or kept the old recipe.");
+                cut = new FragmentSkinCutProof(demo);
+                total = effect.Data.PieceCount + effect.AdditionalGroups[0].Data.PieceCount;
+                Check(demo.Strike() && world.ActiveCount == effect.AdditionalGroups[0].Data.PieceCount &&
+                    Geometry(pose) <= .0001f, "Wrong pose or physics after a cut switch.");
+            }
+            demo.ResetCharacter();
+            Check(world.ActiveCount == 0 && demo.Source.enabled, "Cut switch leaked bodies.");
+            Debug.Log("[SkinBench] Cut round trip OK");
         }
 
         /// <summary>Sample full animation cycles after timing, including rapid GPU returns between adjacent poses.</summary>
