@@ -2,7 +2,7 @@
 
 > Task ID: timer-refactor
 
-> 狀態：設計已全部定案（2026-12-31）。進度輸出、接續、`Stop(true)` 修正、元件版 Repeater 與 Driver 的進度入口已實作。VCP 閒置動作的場景改接、KFC 讀取圖示的改接與內建重複的退役尚未完成。
+> 狀態：設計已全部定案（2026-12-31）。第一階段已完成：進度輸出、接續、`Stop(true)` 修正、元件版 Repeater、Driver 的進度入口、VCP 改接與內建重複的退役。KFC 讀取圖示的改接與 `SpriteFramePlayer` 時鐘的移除尚未完成。
 >
 > 本文件擁有時間、重複與影格換算的分工，Timer 的修正與退役，以及受影響專案的盤點與改接方式。Repeater 與 Resolver 家族的設計在 [原子組件](../.agents/plans/AtomicComponents.md)，補間的播放控制與 KFC `DOSpriteAnimation` 的遷移條件在 [TweenBehaviour 遷移計畫](TweenBehaviour-Migration-Plan.md)，進度在 [Timer 任務卡](../report.json)。
 
@@ -19,7 +19,7 @@ Yu5h1Lib
 └─ UnityExtension
    ├─ common
    │  ├─ Behaviours.Timer：掛在物件上的 Timer
-   │  ├─ Repeater 的元件版（待新增）與 SO 版 RepeaterObject
+   │  ├─ Repeater 的元件版與 SO 版 RepeaterObject
    │  ├─ FrameStepResolver：換算成第幾格
    │  └─ MaterialController → 材質 Driver：把進度或時間換成材質內容
    └─ Animation
@@ -36,7 +36,7 @@ Yu5h1Lib
 
 ## 摘要
 
-每個元件只做一件事：Timer 跑一輪，Repeater 決定要不要再來一次，Resolver 把進度換算成值，Driver 把值套用到目標。Timer 目前還兼管重複次數，這部分在消費端改接後移除。逐格換圖、材質動畫與一般倒數都用同一組元件組合，不各自實作播放一次、循環或結束事件。
+每個元件只做一件事：Timer 跑一輪，Repeater 決定要不要再來一次，Resolver 把進度換算成值，Driver 把值套用到目標。Timer 原本兼管重複次數，消費端改接後已於 2026-12-31 移除。逐格換圖、材質動畫與一般倒數都用同一組元件組合，不各自實作播放一次、循環或結束事件。
 
 ## 問題與目標
 
@@ -74,9 +74,9 @@ Yu5h1Lib
 | 等待物件綁定單一輪 | 已實作（Core `799c47c`）。每次 `Start()` 是新的一輪，舊的 `Wait` 碰不到新一輪。 |
 | KFC A005 陷阱 | 已改接（KFC `b8637af`，2026-11-17）。[驗證紀錄](file:///W:/UnityProject/KFC/Documentation/TentacleTrap-Validation.md) |
 | VCP 思考提示 | 已改接（VCP `cfa8249`，2026-11-17）。[驗證紀錄](file:///W:/UnityProject/Virtual-Chat-Partner/Documentation/ThinkingTimer-Validation.md) |
-| VCP `vcp_AudioClient` 的閒置動作 | 仍用內建重複。2026-12-31 以 Editor 腳本試接，接線可存回並讀出，但存檔會連帶改寫其他物件，已還原，見[改接時的場景存檔](#改接時的場景存檔)。 |
+| VCP `vcp_AudioClient` 的閒置動作 | 已改接（VCP `9afec02`，2026-12-31）。場景的寫入方式見[改接時的場景存檔](#改接時的場景存檔)。 |
 | VCP 重複次數的寫入 | 已刪除（VCP `cc22459`），VCP 編譯通過。 |
-| Timer 內建重複 | 仍在 Core。[Timer](../../Core/Runtime/Source/Timer.cs) · [TimerEvent](../../Core/Runtime/Source/TimerEvent.cs) · [Behaviours.Timer](../Packages/common/Runtime/Animation/Timer.cs) |
+| Timer 內建重複 | 已移除（Core `cd5f203`、UnityExtension `b00291d`，2026-12-31）。[Timer](../../Core/Runtime/Source/Timer.cs) · [TimerEvent](../../Core/Runtime/Source/TimerEvent.cs) · [Behaviours.Timer](../Packages/common/Runtime/Animation/Timer.cs) |
 | 進度輸出、接續、`Stop(true)` | 已實作（Core `5b6f68d`、UnityExtension `50797b4`）。 |
 | 元件版 `Repeater` | 已實作。[Repeater](../Packages/common/Runtime/Resolver/Repeater.cs) |
 | Driver 層 | `SpriteFramePlayer` 與 `MaterialController` 能收進度，材質 Driver 只收數值。`SpriteFramePlayer` 的時鐘仍保留給 KFC。見 [換圖與材質](#換圖與材質)。 |
@@ -112,7 +112,7 @@ Yu5h1Lib
 
 已改接的場景用內嵌的 `RepeaterObject`。KFC A005 是已驗證的範例：[TentacleTrap](file:///W:/UnityProject/KFC/Assets/Script/FX/TentacleTrap.cs) 持有一個 `TimerEvent` 與一個 `RepeaterObject`，啟用時重置次數並啟動，停用時停止。新的接線用哪一種見下一節。
 
-### 元件版 Repeater（待新增）
+### 元件版 Repeater
 
 型別是 `Yu5h1Lib.Behaviours.Repeater`，與 `Behaviours.Timer` 成對。先不抽出各種 Resolver 共用的元件基底，其他 Resolver 目前沒有元件版的需求。
 
@@ -138,7 +138,7 @@ Yu5h1Lib
 - 同一個 Prefab 的兩個實例次數互不影響。
 - Prefab 引用未存檔的內嵌 SO 時，存檔後引用是 null。
 
-6000.3.9f1 與執行檔尚未測，列入[驗收](#進度元件版-repeater-與-driver)。程式同時 `using Yu5h1Lib` 與 `using Yu5h1Lib.Behaviours` 時名稱會有歧義，需要別名，與 `Behaviours.Timer` 現況相同。
+6000.3.9f1 之後由批次測試涵蓋；執行檔尚未測，列在[驗收](#進度元件版-repeater-與-driver)。程式同時 `using Yu5h1Lib` 與 `using Yu5h1Lib.Behaviours` 時名稱會有歧義，需要別名，與 `Behaviours.Timer` 現況相同。
 
 ### 換圖與材質
 
@@ -161,7 +161,9 @@ Yu5h1Lib
 | 材質，用 Timer 播放 | Timer 的秒數 | 同上 |
 | 材質，沒有終點的循環 | `FrameStepResolver` 的 fps | 由經過秒數換算，到底後回到第一格 |
 
-fps 只留給沒有終點的材質循環，換圖不再使用。`FrameStepResolver` 目前只有依經過秒數的換算，要補上依進度的換算。
+fps 只留給沒有終點的材質循環，換圖不再使用。依進度的換算是 `FrameStepResolver.ResolveProgress`。
+
+下表的「現況」是改動前的行為。`MaterialController` 與三個材質 Driver 已照「改成」完成；`SpriteFramePlayer` 已能收進度，時鐘還沒拿掉。
 
 | 元件 | 現況 | 改成 |
 |---|---|---|
@@ -242,7 +244,7 @@ Driver 層同樣保留：`FrameStepResolver` 的 `fps`、材質 Driver 的序列
 | Core `TimerEvent` | `_Repeated`、`_FinalRepetition` |
 | common `Behaviours.Timer` | `_Repeated`、`_FinalRepetition` |
 
-改 Core 需要使用者授權，動手前先取得。Core 是預先編譯的單一 DLL，退役後要在 6000.3.9f1 與 6000.6.0f1 兩個編輯器都確認可載入。
+上表的成員已於 2026-12-31 依使用者授權移除（Core `cd5f203`、UnityExtension `b00291d`），要退回就還原這兩個提交並重建 DLL。Core 是預先編譯的單一 DLL，改動後要在 6000.3.9f1 與 6000.6.0f1 兩個編輯器都確認可載入。
 
 ## 受影響的專案
 
@@ -254,9 +256,7 @@ Driver 層同樣保留：`FrameStepResolver` 的 `fps`、材質 Driver 的序列
 |---|---|---|---|
 | KFC | `Assets/Resources/UI/Loading.prefab` 的 `Loading/Loading.../Image` | `SpriteFramePlayer` 以自己的時鐘播 6 張圖，6 FPS、非縮放時間、啟用時自動播放。 | 改成 1 秒、非縮放的 `Behaviours.Timer`，加 `count = -1` 的 `Behaviours.Repeater` 與只換圖的 `SpriteFramePlayer`。 |
 | KFC | 測試場景 `Assets/Test/SpriteFramePlayback/Simple.unity` 與 `Editor/KfcSpriteFrameSample.cs` | 場景的 `Loading` 與上面相同，`Gear` 只由 `SetSprite(1)` 指定影格。腳本會建立場景並檢查播放、暫停與時間軸。 | `Loading` 比照改接，`Gear` 只留圖片清單。腳本改為檢查 Timer 加 Repeater 的循環與手動指定影格，移除暫停與時間軸的檢查。 |
-| VCP | `Assets/Scene/vcp_AudioClient.unity` 的 `characterplatform`（`Behaviours.Timer`） | 每 15 秒、`RepeatCount = -1`，`_Repeated` 呼叫 `CharacterOption.TryPlay`。場景在建置清單中但停用。同場景的語音事件用啟用／停用這個元件來開關閒置動作。 | 改成場景接線。見 [Requirements.Virtual-Chat-Partner](Requirements.Virtual-Chat-Partner.md)。 |
-| VCP | `Assets/Scripts/Request/SequentialChatRequestData.cs:43` | `ThinkingTimer.repeatCount = 0;`。重複已改由 Repeater 負責，這一行只是把舊資料歸零。 | 退役前刪除這一行，否則移除成員後無法編譯。 |
-| MotionGen | `Assets/Test/test.unity` 的 `GameObject`（`Behaviours.Timer`） | 每輪 1 秒、`RepeatCount = 2`，三個事件各自呼叫 `Log`。場景不在建置清單。套件以 git 網址鎖定在舊版，更新套件後才會受影響。 | 這是用來核對內建重複的測試場景。更新套件後重複設定會被丟棄，場景只跑一輪。要保留三輪測試時依[資料對照](#資料場景prefab)改接。 |
+| MotionGen | `Assets/Test/test.unity` 的 `GameObject`（`Behaviours.Timer`） | 每輪 1 秒、`RepeatCount = 2`，三個事件各自呼叫 `Log`。場景不在建置清單。套件以 git 網址鎖定在舊版，更新套件後才會受影響。 | 這是原本用來核對內建重複的測試場景。更新套件後重複設定會被丟棄，場景只跑一輪。要保留三輪測試時依[資料對照](#資料場景prefab)改接。 |
 
 VCP 另有一份未納入版控的 `Assets/Test/testWebGL.unity`，內含 `ThinkingTimer`（`RepeatCount = -1`），看起來是舊格式的殘留，未以 Unity 核對是否還會被讀入。是否保留由 VCP 決定。
 
@@ -265,7 +265,8 @@ VCP 另有一份未納入版控的 `Assets/Test/testWebGL.unity`，內含 `Think
 | 專案 | 位置 | 現況 |
 |---|---|---|
 | KFC | `Assets/Scenes/A005.unity` 的 `TentacleTrap` | 單次 5 秒 Timer 加場景內嵌的 `RepeaterObject`（`count = -1`）。專案內兩個序列化 Timer 的 `RepeatCount` 都是 0，沒有程式使用重複成員。 |
-| VCP | `sequential` 請求的思考提示 | 完成回呼裡用 `RepeaterObject.TryResolve` 計次後再啟動。 |
+| VCP | `sequential` 請求的思考提示 | 完成回呼裡用 `RepeaterObject.TryResolve` 計次後再啟動。歸零舊次數的那一行已刪除（VCP `cc22459`）。 |
+| VCP | `Assets/Scene/vcp_AudioClient.unity` 的 `characterplatform` | 單次 15 秒 Timer 加場景內嵌的 `RepeaterObject`（`count = -1`），`_resolving` 呼叫 `Behaviours.Timer.Start()` 與原本的 `CharacterOption.TryPlay`。場景在建置清單中但停用。同場景的語音事件用啟用／停用這個元件來開關閒置動作（VCP `9afec02`）。 |
 
 KFC 的 `Assets/Editor/Inspector/RouteTracerEditor.cs:28-33` 有一段註解掉的程式提到 `repeatCounter` 與 `repeatCount`，不影響編譯。
 
@@ -279,7 +280,7 @@ KFC 的 `Assets/Editor/Inspector/RouteTracerEditor.cs:28-33` 有一段註解掉�
 | Yu5h1LibTest | 專案自己的程式與資產沒有使用 Timer。 |
 | 共用程式 | `UI_DialogBase`、`UI_TextPerformance`、Combat-Aesthetics 的 `RouteTracer`、`FadeSpriteRenderer`、`TimerEventHandler` 只用單次成員。`UnityTweenRunner`、`TextureSequenceDriver`、`TextureSheetDriver`、`FrameStepResolver` 只用時間來源。 |
 
-HealthAI 與 `W:/UnityProject` 下其餘專案沒有引用 Yu5h1Lib 套件。
+2026-12-31 退役前重新盤點時，`Unity2DActionGame` 已引用 `com.yu5h1.common` 與 library 套件，沒有使用 Yu5h1Lib 的 Timer；HealthAI 與 `W:/UnityProject` 下其餘專案沒有引用 Yu5h1Lib 套件。重複成員的使用只剩 MotionGen 與 VCP 未納入版控的 `testWebGL.unity`。
 
 ### 使用 Driver 的資產
 
@@ -294,9 +295,9 @@ KFC 其餘 `DOSpriteAnimation` 的使用點與遷移條件在 [TweenBehaviour �
 
 ### 改接的先後
 
-KFC 讀取圖示要等三件事都完成：`Behaviours.Timer` 的進度事件、元件版 Repeater、保留零頭的接續（改 Core，需授權）。少了最後一項，每圈都會多出一點時間，循環會逐漸變慢。讀取圖示與測試場景改接後，才移除 `SpriteFramePlayer` 的時鐘。
+KFC 讀取圖示要等三件事都完成（2026-12-31 已完成）：`Behaviours.Timer` 的進度事件、元件版 Repeater、保留零頭的接續。少了最後一項，每圈都會多出一點時間，循環會逐漸變慢。讀取圖示與測試場景改接後，才移除 `SpriteFramePlayer` 的時鐘。
 
-VCP 的兩項改接與內建重複的退役不等這些工作。
+VCP 的兩項改接與內建重複的退役不等這些工作，已於 2026-12-31 完成。
 
 ## 專案改接方式
 
@@ -320,13 +321,13 @@ VCP 的兩項改接與內建重複的退役不等這些工作。
 | 舊資料 | 新資料 |
 |---|---|
 | `RepeatCount: 0` | 不動。 |
-| `RepeatCount: N` 或 `-1` | Timer 的 `RepeatCount` 改為 0。加上 Repeater，`count` 填原值。Prefab 與有限次數用[元件版](#元件版-repeater待新增)；一直循環的場景物件也可用內嵌的 `RepeaterObject`。下列事件兩者相同。 |
+| `RepeatCount: N` 或 `-1` | Timer 的 `RepeatCount` 改為 0。加上 Repeater，`count` 填原值。Prefab 與有限次數用[元件版](#元件版-repeater)；一直循環的場景物件也可用內嵌的 `RepeaterObject`。下列事件兩者相同。 |
 | （新增） | Timer 的 `_Completed` 加一筆呼叫 Repeater 的 `Resolve()`；Repeater 的 `_resolving` 加一筆呼叫 Timer 的啟動方法（`Behaviours.Timer.Start()`，或自訂元件的對應方法）。 |
 | `_Repeated` 上的呼叫 | 搬到 Repeater 的 `_resolving`，呼叫次數與原本相同。每輪結束都要做的事（含最後一輪）改放 Timer 的 `_Completed`。一直重複時兩者沒有差別。 |
 | `_FinalRepetition` 上的呼叫 | 搬到 Repeater 的 `_resolved`。 |
 | `_Completed` 上的呼叫（原意是整段結束才做） | 一直重複時原本就不會觸發，不動。有限次數搬到元件版 Repeater 的「全部播完」事件。 |
 
-資料由 Unity 改寫：在 Inspector 手動改，或寫可重跑的 Editor 腳本（先列出變更、再套用），做法見 [Unity agent 操作](../.agents/skills/unity-agent-operations/SKILL.md)。不直接編輯場景文字檔：KFC `b8637af` 改接 A005 時把元件的文字插進另一個物件中間，場景結構損壞，到 2026-12-26 才發現並修復（KFC `a492abb`）。
+資料由 Unity 改寫：在 Inspector 手動改，或寫可重跑的 Editor 腳本（先列出變更、再套用），做法見 [Unity agent 操作](../.agents/skills/unity-agent-operations/SKILL.md)。不直接編輯場景文字檔：KFC `b8637af` 改接 A005 時把元件的文字插進另一個物件中間，場景結構損壞，到 2026-12-26 才發現並修復（KFC `a492abb`）。唯一的例外記在[改接時的場景存檔](#改接時的場景存檔)。
 
 ### 改接後不同的行為
 
@@ -340,13 +341,25 @@ VCP 的兩項改接與內建重複的退役不等這些工作。
 
 ### SO 版的限制
 
-有限次數的重複若用 `RepeaterObject` 純場景接線，沒有「全部播完」的事件，重新啟用時也不會重置次數。這兩種需求改用[元件版 Repeater](#元件版-repeater待新增)；元件版完成前以程式接線處理，如 KFC 的 `TentacleTrap` 在自己的 `OnEnable` 裡重置。
+有限次數的重複若用 `RepeaterObject` 純場景接線，沒有「全部播完」的事件，重新啟用時也不會重置次數。這兩種需求改用[元件版 Repeater](#元件版-repeater)；元件版完成前以程式接線處理，如 KFC 的 `TentacleTrap` 在自己的 `OnEnable` 裡重置。
 
 目前正式內容的重複都是一直循環，有限次數只出現在 MotionGen 的測試場景。
 
 ### 改接時的場景存檔
 
-`vcp_AudioClient.unity` 很久沒有存過。2026-12-31 以 6000.6.0f1 改接後存檔，除了目標的 Timer 與新增的 `RepeaterObject`，另有 282 個物件被重新序列化，其中目前腳本已沒有的欄位資料會消失（例如 `PlayerPreferences` 的 `SaveOnChanged`、`defaultSetting`，以及 `_selected`、`_deselected`、`binding`、`skipIndices`）。事件接線除了新增的兩筆沒有增減。這次改接因此還原，存檔方式待使用者決定。VCP 改接完成前不移除內建重複。
+`vcp_AudioClient.unity` 很久沒有存過。2026-12-31 以 6000.6.0f1 改接後直接存檔，除了目標的 Timer 與新增的 `RepeaterObject`，另有 282 個物件被重新序列化，目前腳本已沒有的欄位資料會消失（清單見 [Requirements.Virtual-Chat-Partner](Requirements.Virtual-Chat-Partner.md#場景下次存檔時的影響)）。
+
+為了不讓改接順帶丟資料，這個場景改用以下做法，由派工的主 session 在 2026-12-31 決定（「不手改 YAML」是它派工時訂的限制，它為這個場景開例外）：
+
+1. 由 Editor 腳本改接並存檔，取得 Unity 產生的序列化內容。
+2. 以腳本按整個 `--- !u!` 區塊把 Timer 與新增的 `RepeaterObject` 兩塊併回原檔，其餘位元組與換行格式不變；確認新區塊的 fileID 沒有重複、引用都指得到。
+3. 以批次模式從合併後的檔案重新載入核對，不存檔。
+
+沒有採用的做法是整個場景存檔。要改回整檔存檔，在編輯器開啟場景存一次即可，代價是上述欄位。
+
+腳本寫入接線時，事件目標型別要寫具體型別（`Yu5h1Lib.RepeaterObject, Yu5h1Lib.Common`）。寫成泛型基底時，匯出工具回報 `StaleTargetType`。
+
+核對結果：匯出工具的接線狀態統計與改接前相同，沒有遺失的引用；進入 Play Mode 後 15.00、30.05 秒各呼叫一次，停用 40 秒沒有呼叫，重新啟用後 15.00 秒呼叫。
 
 ## 決策理由與替代方案
 
@@ -360,7 +373,7 @@ VCP 的兩項改接與內建重複的退役不等這些工作。
 - **新增元件版，保留 SO 版。** 場景內嵌的 SO 不存進 Prefab，整組要做成 Prefab 就需要元件版。SO 版在場景內嵌與刻意全域共享的用途不變，已有場景在用。
 - **`_resolving` 與 `_resolved` 在最後一次計次時都會觸發。** 這是 Resolver 的既定行為（2026-06-12 定案），重新開始靠 `Reset()`。
 - **舊序列化資料用改接處理，不留相容欄位。** 盤點後仍帶重複設定的資料只有兩處（VCP、MotionGen 各一），逐一改接比在 Core 留一份隱藏欄位單純。
-- **內建重複保留到消費端都改接並驗收。** 退役前確認 C# 呼叫、Scene、Prefab、實例覆寫與 UnityEvent 都沒有殘留。
+- **內建重複保留到消費端都改接並驗收才移除。** 退役前確認 C# 呼叫、Scene、Prefab、實例覆寫與 UnityEvent 都沒有殘留。
 
 ## 驗收
 
@@ -370,16 +383,16 @@ VCP 的兩項改接與內建重複的退役不等這些工作。
 |---|---|---|
 | KFC `Loading.prefab` 的讀取圖示 | 6 張圖每秒循環一圈，使用非縮放時間。停用後不再換圖，重新啟用時從第一張開始。 | 走原載入流程。`Time.timeScale = 0` 時 6 張圖依原順序循環，每圈 1 秒，連續多圈的總時間不逐漸拉長。停用後不再換圖，重新啟用時從第一張開始。原有的淡入淡出與載入事件不變。 |
 | KFC `Simple.unity` 與 `KfcSpriteFrameSample` | 檢查循環、手動指定影格、暫停與材質影格。 | 改寫後的腳本全數通過，`SetSprite(1)` 仍顯示第二張圖，材質影格的檢查維持通過。 |
-| VCP `vcp_AudioClient.unity` 的 `characterplatform` | 每 15 秒透過 `_Repeated` 呼叫同物件的 `CharacterOption.TryPlay`，一直重複。 | 每滿 15 秒呼叫一次 `TryPlay`，沿用原有參數。語音開始時停用後不再呼叫，語音結束重新啟用後從頭計時 15 秒。 |
 | MotionGen `test.unity`（要保留時） | 每輪 1 秒共三輪。前兩輪結束各觸發一次 `_Repeated`，第二輪結束時先觸發 `_FinalRepetition`，第三輪結束觸發 `_Completed`。 | 共跑三輪後停止。`_resolving` 觸發兩次，`_resolved` 在第二次時觸發一次。 |
 
 ### 已通過
 
 | 使用點 | 驗收結果 |
 |---|---|
-| KFC `A005.unity` 的 `TentacleTrap` | 2026-11-17：每滿 5 秒呼叫一次 `Cast()`，停用後停止，重新啟用後 Timer 與 Repeater 從頭開始。[驗證紀錄](file:///W:/UnityProject/KFC/Documentation/TentacleTrap-Validation.md) |
-| VCP `sequential` 請求的思考提示 | 2026-11-17：每秒計次並保留原顯示條件，請求結束後停止，下一次請求從零開始。[驗證紀錄](file:///W:/UnityProject/Virtual-Chat-Partner/Documentation/ThinkingTimer-Validation.md) |
-| 三輪與事件順序、舊 `Wait` 的隔離 | 2026-11-17：[KFC 計時與 Tween 接線](Tween-Unity-Validation.md#kfc-計時與-tween-接線)。MotionGen 另以隔離驗證確認三輪、事件順序與舊 `Wait` 的隔離，原場景接線未改。 |
+| KFC `A005.unity` 的 `TentacleTrap` | 2026-11-17：每滿 5 秒呼叫一次 `Cast()`，停用後停止，重新啟用後 Timer 與 Repeater 從頭開始。2026-12-31 退役後重跑：四次間隔都是 5.020 秒，停用後停止、重新啟用從頭開始（以完成事件與其接線核對，未另外核對掃描結果）。[驗證紀錄](file:///W:/UnityProject/KFC/Documentation/TentacleTrap-Validation.md) |
+| VCP `sequential` 請求的思考提示 | 2026-11-17：每秒計次並保留原顯示條件，請求結束後停止，下一次請求從零開始。2026-12-31 退役後重跑：每秒一次、`Stop()` 後不多跳、下一次請求從一開始（以正式場景的請求物件推進計時，沒有連線伺服器）。[驗證紀錄](file:///W:/UnityProject/Virtual-Chat-Partner/Documentation/ThinkingTimer-Validation.md) |
+| 三輪與事件順序、舊 `Wait` 的隔離 | 2026-11-17：[KFC 計時與 Tween 接線](Tween-Unity-Validation.md#kfc-計時與-tween-接線)。MotionGen 另以隔離驗證確認三輪、事件順序與舊 `Wait` 的隔離，原場景接線未改。2026-12-31 退役後以隔離測試重跑「Timer 加 Repeater 跑三輪」與舊 `Wait` 的隔離。 |
+| VCP `vcp_AudioClient.unity` 的 `characterplatform` | 2026-12-31：每滿 15 秒呼叫一次，停用時不呼叫，重新啟用後從頭計時 15 秒。退役後重跑結果相同。語音事件本身的啟用／停用沒有實際播放語音核對。 |
 
 ### 進度、元件版 Repeater 與 Driver
 
@@ -399,7 +412,7 @@ VCP 的兩項改接與內建重複的退役不等這些工作。
 
 2026-12-31 的批次結果（兩個編輯器相同）：播一次、N 次、一直循環、多個實例、重新啟用、最後一格、`Stop(true/false)`、Prefab 讀回型別與 `count` 通過。0.07 秒的輪長接續 1000 輪，誤差維持在一次更新（0.02 秒）內；改用 `Start()` 時 100 輪就慢約 1 秒。停頓 0.55 秒只完成一輪。材質以測試用 Driver 資產確認換算式不變。
 
-尚未驗證：執行檔、[使用 Driver 的資產](#使用-driver-的資產)的實際畫面、VCP 請求結束時的思考提示。
+尚未驗證：執行檔、[使用 Driver 的資產](#使用-driver-的資產)的實際畫面。
 
 ### 退役
 
@@ -407,6 +420,8 @@ VCP 的兩項改接與內建重複的退役不等這些工作。
 2. 移除後 Core 在 6000.3.9f1 與 6000.6.0f1 都能編譯並載入。
 3. KFC、VCP、蹦火編譯通過。蹦火的三支 Editor 工具仍能找到 `_Completed` 與 `timer.Duration`，`_Completed` 上的 Prefab 覆寫仍在。
 4. 已通過的使用點重跑一次，結果與上表相同。
+
+2026-12-31 結果：四項通過。Core 在兩個編輯器重跑隔離測試；KFC、VCP、蹦火與 `Unity2DActionGame` 批次編譯通過。蹦火的三支 Editor 工具以欄位名比對核對（`_Completed`、`timer` 與 `Duration` 沒有改名），沒有實際執行工具。
 
 ## 尚未決定
 
