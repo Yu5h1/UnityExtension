@@ -35,6 +35,11 @@ namespace Yu5h1Lib.Tests
                 var interior = AssetDatabase.LoadAssetAtPath<Material>(
                     folder + (animated ? "/Coral core.mat" : "/Fired clay.mat"));
                 Assert.IsTrue(interior && effect.ParticleWorld);
+                if (interior.HasProperty("_EmissionColor"))
+                {
+                    Assert.IsTrue(interior.IsKeywordEnabled("_EMISSION"));
+                    Assert.AreEqual(0, (int)(interior.globalIlluminationFlags & MaterialGlobalIlluminationFlags.EmissiveIsBlack));
+                }
                 using var recipe = new SerializedObject(effect);
                 Assert.AreEqual((int)FragmentCutMethod.Parallel, recipe.FindProperty("_cutMethod").intValue);
                 Assert.AreEqual(animated ? 24 : 16, recipe.FindProperty("_cutPieces").intValue);
@@ -45,6 +50,13 @@ namespace Yu5h1Lib.Tests
                 Assert.AreSame(effect.Data, wiring.FindProperty("generatedMain").objectReferenceValue);
                 Assert.AreSame(detail.Data, wiring.FindProperty("generatedDetail").objectReferenceValue);
                 var all = new HashSet<FragmentData> { effect.Data, detail.Data };
+                var impactGroups = new HashSet<FragmentData>();
+                Assert.AreEqual(animated ? 44 : 16, effect.VariantPieces);
+                Assert.AreEqual(FragmentDistribution.Radial, effect.CutDensity.Distribution);
+                Assert.Greater(effect.CutDensity.Radius, 0f);
+                CollectionAssert.AreEqual(effect.CutCenters, effect.Variants.Select(item => item.Center));
+                int largest = CheckImpacts(recipe.FindProperty("_variants"));
+                Assert.GreaterOrEqual(recipe.FindProperty("_bodyBudget").intValue, largest);
                 CheckPartition(animated ? "voronoi" : "vesselVoronoi", interior);
                 if (!animated)
                 {
@@ -55,9 +67,44 @@ namespace Yu5h1Lib.Tests
                     foreach (var name in new[] { "basaltMain", "basaltDetail" })
                         all.Add((FragmentData)wiring.FindProperty(name).FindPropertyRelative("Data").objectReferenceValue);
                     CheckPartition("basaltVoronoi", AssetDatabase.LoadAssetAtPath<Material>(folder + "/Mineral core.mat"));
+                    largest = Mathf.Max(largest, CheckImpacts(wiring.FindProperty("basaltImpacts")));
                 }
                 Assert.AreEqual(animated ? 4 : 8, all.Count);
-                Assert.GreaterOrEqual(effect.ParticleWorld.Capacity, all.Sum(data => data.PieceCount));
+                Assert.AreEqual(animated ? 10 : 20, impactGroups.Count);
+                Assert.IsFalse(impactGroups.Overlaps(all));
+                Assert.GreaterOrEqual(effect.ParticleWorld.Capacity, all.Sum(data => data.PieceCount) + largest);
+
+                int CheckImpacts(SerializedProperty variants)
+                {
+                    var mesh = source is SkinnedMeshRenderer rig ? rig.sharedMesh : source.GetComponent<MeshFilter>().sharedMesh;
+                    var centers = new HashSet<Vector3>();
+                    int maximum = 0;
+                    Assert.AreEqual(5, variants.arraySize);
+                    for (int i = 0; i < variants.arraySize; i++)
+                    {
+                        var variant = variants.GetArrayElementAtIndex(i);
+                        var center = variant.FindPropertyRelative("Center").vector3Value;
+                        Assert.IsTrue(centers.Add(center));
+                        Assert.Less(Vector3.Distance(center, FragmentEffect.ProjectCutCenter(mesh, center)), .0001f);
+                        Assert.IsNotEmpty(variant.FindPropertyRelative("Label").stringValue);
+                        int count = 0;
+                        foreach (var field in new[] { "Main", "Detail" })
+                        {
+                            var data = (FragmentData)variant.FindPropertyRelative(field).objectReferenceValue;
+                            var input = (GameObject)variant.FindPropertyRelative(field + "PiecesRoot").objectReferenceValue;
+                            Assert.IsTrue(data && input && impactGroups.Add(data));
+                            Assert.AreSame(mesh, data.SourceAsset);
+                            Assert.IsFalse(FragmentBaker.IsStale(data, source, input, out string issue), issue);
+                            Assert.IsTrue(data.Supports(FragmentMotion.Physics3D));
+                            Assert.IsTrue(data.Supports(FragmentMotion.PhysicsParticles));
+                            Assert.AreEqual(animated, data.SkinMap != null);
+                            count += data.PieceCount;
+                        }
+                        Assert.GreaterOrEqual(count, effect.VariantPieces);
+                        maximum = Mathf.Max(maximum, count);
+                    }
+                    return maximum;
+                }
 
                 void CheckPartition(string field, Material core)
                 {

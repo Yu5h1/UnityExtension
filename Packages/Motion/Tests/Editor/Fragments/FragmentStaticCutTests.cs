@@ -125,6 +125,62 @@ namespace Yu5h1Lib.Tests
         }
 
         [Test]
+        public void ImpactBakeKeepsDefaultGroupsAndRestoresExistingSetOnFailure()
+        {
+            inspector.CutAndAssign(source, inside, 2, folder);
+            var main = effect.Data;
+            var detail = effect.AdditionalGroups.Single();
+            var density = FragmentDensity.Radial(Vector3.zero, .8f);
+            var centers = new[] { Vector3.left * 2f, Vector3.right * 2f };
+            effect.SetCutCenters(centers, density, 8);
+            inspector.BakeImpactSet(source, inside, folder, 37);
+            var set = effect.Variants;
+            Assert.AreEqual(2, set.Length);
+            Assert.AreNotSame(set[0].Main, set[1].Main);
+            var selected = density;
+            selected.Center = centers[1];
+            using (var cut = new FragmentPreview(source, inside, 8, FragmentCutMethod.Voronoi, 37, selected))
+            {
+                cut.ArrangeCut(0, 0);
+                var proposed = cut.Root.GetComponentsInChildren<MeshFilter>();
+                var saved = new[] { set[1].Main, set[1].Detail }
+                    .SelectMany(data => data.Template.GetComponentsInChildren<MeshFilter>()).ToList();
+                Assert.AreEqual(saved.Count, proposed.Length);
+                foreach (var piece in proposed)
+                {
+                    var baked = saved.Single(x => x.transform.localPosition == piece.transform.localPosition);
+                    CollectionAssert.AreEqual(piece.sharedMesh.vertices, baked.sharedMesh.vertices);
+                    CollectionAssert.AreEqual(piece.sharedMesh.triangles, baked.sharedMesh.triangles);
+                }
+            }
+            Assert.AreSame(main, effect.Data);
+            Assert.AreSame(detail.Data, effect.AdditionalGroups.Single().Data);
+            Assert.IsNull(FragmentRecipeCheck.Check(effect));
+            var original = set[1].MainPiecesRoot;
+            set[1].MainPiecesRoot = null;
+            Assert.IsNotNull(FragmentRecipeCheck.Check(effect));
+            set[1].MainPiecesRoot = original;
+            string path = folder + "/Impact.prefab";
+            PrefabUtility.SaveAsPrefabAsset(source.gameObject, path);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var loaded = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<FragmentEffect>();
+            Assert.AreEqual(set[1].Detail, loaded.Variants[1].Detail);
+            Assert.AreEqual(centers[1], loaded.CutCenters[1]);
+            Assert.AreEqual(8, loaded.VariantPieces);
+            Assert.AreEqual(8, new SerializedObject(loaded).FindProperty("_bodyBudget").intValue);
+            Assert.AreEqual(FragmentDistribution.Radial, loaded.CutDensity.Distribution);
+            Assert.IsNull(FragmentRecipeCheck.Check(loaded));
+            var folders = AssetDatabase.GetSubFolders(folder);
+            Assert.Throws<ArgumentException>(() => inspector.BakeImpactSet(source, null, folder, 37));
+            centers[1] = centers[0];
+            effect.SetCutCenters(centers, density, 8);
+            Assert.Throws<ArgumentException>(() => inspector.BakeImpactSet(source, inside, folder, 37));
+            CollectionAssert.AreEquivalent(folders, AssetDatabase.GetSubFolders(folder));
+            Assert.AreSame(set, effect.Variants);
+            Assert.AreSame(main, effect.Data);
+        }
+
+        [Test]
         public void VoronoiCutPreviewAndReopenKeepSeedIndependentOfPlayback()
         {
             var recipe = new SerializedObject(effect);

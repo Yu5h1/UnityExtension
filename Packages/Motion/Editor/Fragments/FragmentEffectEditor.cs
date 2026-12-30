@@ -10,7 +10,7 @@ namespace Yu5h1Lib.EditorExtension
 {
     /// <summary>Combines source selection, baking and preview in the same Inspector.</summary>
     [CustomEditor(typeof(FragmentEffect))]
-    public sealed class FragmentEffectEditor : Editor<FragmentEffect>
+    public sealed partial class FragmentEffectEditor : Editor<FragmentEffect>
     {
         private FragmentPreview _preview;
         private string _issue;
@@ -380,6 +380,9 @@ namespace Yu5h1Lib.EditorExtension
             EditorGUILayout.PropertyField(count, new GUIContent("Target Pieces"));
             if (voronoi) EditorGUILayout.PropertyField(seed);
             EditorGUILayout.PropertyField(interior, new GUIContent("Interior Material"));
+            if (voronoi) DrawDensity();
+            if (targetObject.Variants.Length > 0)
+                EditorGUILayout.PropertyField(Field("_variants"), new GUIContent("Baked Variants"), true);
             using var disabled = new EditorGUI.DisabledScope(!interior.objectReferenceValue || serializedObject.isEditingMultipleObjects);
             if (GUILayout.Button(_cutPreview == null ? "Preview Cut" : "Close Cut Preview"))
             {
@@ -390,7 +393,8 @@ namespace Yu5h1Lib.EditorExtension
                     try
                     {
                         _cutPreview = new FragmentPreview(renderer, (Material)interior.objectReferenceValue,
-                            count.intValue, (FragmentCutMethod)method.intValue, seed.intValue);
+                            PreviewCount(voronoi, count.intValue), (FragmentCutMethod)method.intValue, seed.intValue,
+                            PreviewDensity(voronoi));
                         _cutPreview.ArrangeCut(_separation, _rotation);
                         _issue = null;
                     }
@@ -406,6 +410,7 @@ namespace Yu5h1Lib.EditorExtension
                 _rotation = EditorGUILayout.Slider("Rotation", _rotation, -180f, 180f);
                 if (EditorGUI.EndChangeCheck()) _cutPreview.ArrangeCut(_separation, _rotation);
             }
+            if (voronoi && DrawVariantBake(renderer)) return;
             if (!GUILayout.Button("Cut and Bake Two Groups")) return;
             serializedObject.ApplyModifiedProperties();
             if ((targetObject.Data || targetObject.PiecesRoot || targetObject.AdditionalGroups.Length != 0) &&
@@ -415,7 +420,7 @@ namespace Yu5h1Lib.EditorExtension
             try
             {
                 CutAndAssign(renderer, (Material)interior.objectReferenceValue, count.intValue, "Assets",
-                    (FragmentCutMethod)method.intValue, seed.intValue);
+                    (FragmentCutMethod)method.intValue, seed.intValue, targetObject.CutDensity);
                 _issue = null;
                 _cutExpanded = false;
                 Invalidate();
@@ -426,11 +431,11 @@ namespace Yu5h1Lib.EditorExtension
 
         /// <summary>Persist both groups before changing references. Preserve any explicit adapter on the source.</summary>
         internal void CutAndAssign(Renderer renderer, Material interior, int count, string folder,
-            FragmentCutMethod method = FragmentCutMethod.Parallel, int seed = 1)
+            FragmentCutMethod method = FragmentCutMethod.Parallel, int seed = 1, FragmentDensity density = default)
         {
             ClearCut();
             Restore();
-            var groups = FragmentCutAuthoring.Bake(renderer, interior, count, folder, method, seed);
+            var groups = FragmentCutAuthoring.Bake(renderer, interior, count, folder, method, seed, density);
             Undo.RecordObject(targetObject, "Assign geometric fragment groups");
             targetObject.SetCutRecipe(method, count, seed, interior);
             targetObject.Data = groups[0].Data;

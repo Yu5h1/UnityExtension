@@ -41,7 +41,8 @@ namespace Yu5h1Lib.EditorExtension
         internal bool Playing { get; private set; }
 
         /// <summary>Inspect a proposed cut in source space before creating any persistent assets.</summary>
-        internal FragmentPreview(Renderer renderer, Material inside, int count, FragmentCutMethod method, int seed)
+        internal FragmentPreview(Renderer renderer, Material inside, int count, FragmentCutMethod method, int seed,
+            FragmentDensity density = default)
         {
             if (FragmentSourceResolver.Resolve(renderer) is not IFragmentSource source ||
                 source.Asset is not Mesh mesh || !mesh || !mesh.isReadable)
@@ -54,7 +55,7 @@ namespace Yu5h1Lib.EditorExtension
             _view = new PreviewRenderUtility();
             try
             {
-                _cut = FragmentCutAuthoring.Cut(mesh, count, renderer is SkinnedMeshRenderer, method, seed);
+                _cut = FragmentCutAuthoring.Cut(mesh, count, renderer is SkinnedMeshRenderer, method, seed, density);
                 Root = new GameObject("Cut preview") { hideFlags = HideFlags.HideAndDontSave }.transform;
                 _view.AddSingleGO(Root.gameObject);
                 _planar = false;

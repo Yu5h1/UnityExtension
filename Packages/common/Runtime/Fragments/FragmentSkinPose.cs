@@ -37,6 +37,8 @@ namespace Yu5h1Lib
         internal readonly List<Vector4> Tangents;
 
         public int CaptureCount { get; private set; }
+        /// <summary>Borrowed source-local positions of the current sample, valid until the next capture.</summary>
+        public IReadOnlyList<Vector3> Vertices => Positions;
         public double LastBakeMilliseconds { get; private set; }
 
         public FragmentSkinPose(SkinnedMeshRenderer source)

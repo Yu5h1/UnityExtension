@@ -13,10 +13,13 @@ namespace Yu5h1Lib
         [SerializeField, HideInInspector] private Material[] basaltExterior;
         [SerializeField, HideInInspector] private FragmentData generatedMain, generatedDetail;
         [SerializeField, HideInInspector] private FragmentCutPair vesselVoronoi, basaltVoronoi;
+        [SerializeField, HideInInspector] private FragmentVariant[] basaltImpacts = Array.Empty<FragmentVariant>();
+        private FragmentVariant[] vesselImpacts;
         private FragmentCutPair vessel, basalt;
         private Material[] vesselExterior;
         private Action hideSource;
         private bool striking;
+        private Ray? lastRay;
         private FragmentLabControls controls;
 
         public FragmentEffect Effect { get; private set; }
@@ -24,6 +27,7 @@ namespace Yu5h1Lib
         public FragmentCrateMode Mode { get; private set; }
         public FragmentCutMethod CutMethod { get; private set; }
         public bool HasVoronoi { get; private set; }
+        public bool HasImpactVariants => HasVoronoi && Effect.Variants.Length > 0;
         public FragmentPlayback Playback { get; private set; }
         public bool IsBroken => Playback.IsActive;
         public string ModelName { get; private set; } = "Vessel";
@@ -39,6 +43,9 @@ namespace Yu5h1Lib
             basaltExterior = exterior;
         }
 
+        /// <summary>Store the alternate model's impact sets alongside its original pair of groups.</summary>
+        public void SetBasaltImpacts(FragmentVariant[] variants) => basaltImpacts = variants;
+
         /// <summary>Record the generated defaults so custom edits keep their own recipe and controls.</summary>
         public void SetVoronoi(FragmentGroupSettings[] ceramic, FragmentGroupSettings[] stone)
         {
@@ -47,6 +54,7 @@ namespace Yu5h1Lib
             generatedDetail = effect.AdditionalGroups[0].Data;
             vesselVoronoi = new FragmentCutPair(ceramic[0], ceramic[1]);
             basaltVoronoi = new FragmentCutPair(stone[0], stone[1]);
+            FragmentCutPair.SetBudget(effect);
         }
 #endif
 
@@ -59,6 +67,7 @@ namespace Yu5h1Lib
             if (HasBothGroups())
             {
                 vessel = FragmentCutPair.Capture(Effect);
+                vesselImpacts = Effect.Variants;
                 basalt = new FragmentCutPair(basaltMain, basaltDetail);
                 vesselExterior = Source.sharedMaterials;
                 HasVoronoi = generatedMain == vessel.Main.Data && generatedDetail == vessel.Detail.Data &&
@@ -68,7 +77,7 @@ namespace Yu5h1Lib
                     Effect.Motion == FragmentMotion.PhysicsParticles ? FragmentCrateMode.PhysicsParticles :
                     FragmentCrateMode.Rigidbody;
             }
-            controls = new FragmentLabControls(Select, Strike, Push, Replay, ResetObject, DrawModels, SelectCut);
+            controls = new FragmentLabControls(Select, Strike, Push, Replay, ResetObject, DrawModels, SelectCut, StrikeAtScreen);
         }
 
         private void OnDisable()
@@ -99,7 +108,11 @@ namespace Yu5h1Lib
         public bool SelectCut(FragmentCutMethod method)
         {
             if (striking) return false;
-            if (method == CutMethod) return true;
+            if (method == CutMethod)
+            {
+                if (IsBroken && lastRay.HasValue) ResetObject();
+                return true;
+            }
             if (!HasVoronoi || method is not (FragmentCutMethod.Parallel or FragmentCutMethod.Voronoi))
                 return Fail("Choose a baked cut from the generated static sample.");
             return SelectRecipe(ModelName, method);
@@ -124,6 +137,7 @@ namespace Yu5h1Lib
             {
                 filter.sharedMesh = mesh;
                 Source.sharedMaterials = exterior;
+                Effect.Variants = stone ? basaltImpacts : vesselImpacts;
             }
             pair.Apply(Effect, Mode);
             ModelName = name;
@@ -152,7 +166,16 @@ namespace Yu5h1Lib
             return Effect.Prepare() || Fail(Effect.LastError);
         }
 
-        public bool Strike()
+        public bool Strike() => Strike(null);
+
+        /// <summary>Hit the nearest visible surface of the current model and play its closest pre-cut set.</summary>
+        public bool StrikeAt(Ray ray) => HasImpactVariants && Strike(ray);
+
+        /// <summary>Accept screen pixels from the bottom left, ignoring the sample's controls.</summary>
+        public bool StrikeAtScreen(Vector2 pixel) =>
+            FragmentLabControls.TryRay(pixel, LastError, out var ray) && StrikeAt(ray);
+
+        private bool Strike(Ray? ray)
         {
             if (striking || IsBroken) return false;
             if (!HasBothGroups()) return Fail("Check the model and both groups.");
@@ -165,11 +188,17 @@ namespace Yu5h1Lib
                     velocity = Vector3.up * .8f,
                     angularVelocity = new Vector3(1.25f, .32f, 2.1f)
                 };
-                if (!Effect.TryPlay(hit, out var playback, hideSource) || !playback.IsActive)
+                FragmentPlayback playback;
+                bool played = ray.HasValue
+                    ? Effect.TryPlayNearest(ray.Value, ref hit, out playback, hideSource)
+                    : Effect.TryPlay(hit, out playback, hideSource);
+                if (!played || !playback.IsActive)
                 {
+                    if (!played && ray.HasValue && Effect.LastError == null) return false;
                     Source.enabled = true;
                     return Fail(Effect.LastError ?? "The hit was cancelled.");
                 }
+                lastRay = ray;
                 Playback = playback;
                 return true;
             }
@@ -181,8 +210,9 @@ namespace Yu5h1Lib
         public bool Replay()
         {
             if (striking) return false;
+            var ray = IsBroken ? lastRay : null;
             ResetObject();
-            return Strike();
+            return Strike(ray);
         }
 
         public void ResetObject()

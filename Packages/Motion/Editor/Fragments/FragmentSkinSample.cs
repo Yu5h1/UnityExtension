@@ -36,6 +36,7 @@ namespace Yu5h1Lib.EditorExtension
             {
                 inside.EnableKeyword("_EMISSION");
                 inside.SetColor("_EmissionColor", new Color(.48f, .041f, .005f));
+                inside.globalIlluminationFlags &= ~MaterialGlobalIlluminationFlags.EmissiveIsBlack;
                 EditorUtility.SetDirty(inside);
                 AssetDatabase.SaveAssetIfDirty(inside);
             }

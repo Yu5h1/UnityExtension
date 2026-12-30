@@ -11,20 +11,26 @@ namespace Yu5h1Lib.EditorExtension
         internal const int MaxVoronoiSitesPerShell = 128;
 
         /// <summary>Each connected shell has its own sites. A cell can contain disconnected fragments.</summary>
-        internal static Piece[] CutVoronoi(Mesh source, int targetPieces, bool skinned, int seed)
+        internal static Piece[] CutVoronoi(Mesh source, int targetPieces, bool skinned, int seed) =>
+            CutVoronoi(source, targetPieces, skinned, seed, default);
+
+        internal static Piece[] CutVoronoi(Mesh source, int targetPieces, bool skinned, int seed,
+            FragmentDensity density)
         {
+            Voronoi.Validate(density);
             var shells = ReadShells(source, targetPieces, skinned);
             if (targetPieces > (long)shells.Count * MaxVoronoiSitesPerShell)
                 throw new ArgumentOutOfRangeException(nameof(targetPieces), targetPieces,
                     $"Voronoi allows at most {MaxVoronoiSitesPerShell} sites per closed shell. Reduce the target count.");
             var channels = new Channels(source, skinned);
+            var weights = Voronoi.ShellWeights(shells, density, out var fields);
             var counts = new int[shells.Count];
             for (int i = 0; i < counts.Length; i++) counts[i] = 1;
             for (int n = counts.Length; n < targetPieces; n++)
             {
                 int largest = 0;
                 for (int i = 1; i < counts.Length; i++)
-                    if (Math.Abs(shells[i].SignedVolume) / counts[i] > Math.Abs(shells[largest].SignedVolume) / counts[largest])
+                    if (weights[i] / counts[i] > weights[largest] / counts[largest])
                         largest = i;
                 if (counts[largest] == MaxVoronoiSitesPerShell)
                     throw new ArgumentOutOfRangeException(nameof(targetPieces), targetPieces,
@@ -39,7 +45,7 @@ namespace Yu5h1Lib.EditorExtension
             for (int i = 0; i < shells.Count; i++)
             {
                 if (counts[i] == 1) parts.Add(shells[i]);
-                else parts.AddRange(new Voronoi(shells[i], counts[i]).Cut(random));
+                else parts.AddRange(new Voronoi(shells[i], counts[i], density, fields?[i]).Cut(random));
             }
             return BuildPieces(channels, parts);
         }
@@ -51,10 +57,14 @@ namespace Yu5h1Lib.EditorExtension
             private readonly Point[] sites;
             private readonly double[] cumulativeArea;
             private readonly Dictionary<Vector3, int> sourceIds = new();
+            private readonly FragmentDensity density;
+            private readonly RadialField field;
 
-            internal Voronoi(Solid shell, int count)
+            internal Voronoi(Solid shell, int count, FragmentDensity density, RadialField field)
             {
                 this.shell = shell;
+                this.density = density;
+                this.field = field;
                 orientation = Math.Sign(shell.SignedVolume);
                 sites = new Point[count];
                 cumulativeArea = new double[shell.Faces.Count];
@@ -90,38 +100,72 @@ namespace Yu5h1Lib.EditorExtension
                     $"{shell.Faces[0].Ring[0].Triangle} with {sites.Length} sites. {reason}");
             }
 
-            // Pick separated interior samples. Inward rays on area-weighted triangles find the first
-            // filled interval even on thin limbs, where random samples in an AABB usually miss.
+            /// <summary>
+            ///   Interleave local and global samples to keep a coarser fracture away from the hit.
+            ///   Global samples retain the original eight-candidate sequence when no spacing is requested.
+            /// </summary>
             private void PlaceSites(System.Random random)
             {
+                double spacing = (double)density.MinSpacing * density.MinSpacing;
+                int local = field?.LocalCount(sites.Length) ?? 0;
                 for (int i = 0; i < sites.Length; i++)
                 {
+                    bool focus = local > 0 && (i == 0 || i * local / sites.Length != (i - 1) * local / sites.Length);
                     double best = 0;
-                    for (int candidate = 0; candidate < 8; candidate++)
+                    int count = focus ? 12 : 8;
+                    int limit = focus || spacing > 0 ? 32 : count;
+                    for (int candidate = 0; candidate < count || best == 0 && candidate < limit; candidate++)
                     {
-                        int index = Array.BinarySearch(cumulativeArea,
-                            random.NextDouble() * cumulativeArea[cumulativeArea.Length - 1]);
-                        if (index < 0) index = ~index;
-                        var ring = shell.Faces[index].Ring;
-                        Point a = new(ring[0].Position);
-                        Point e = new Point(ring[1].Position) - a;
-                        Point f = new Point(ring[2].Position) - a;
-                        double u = random.NextDouble(), v = random.NextDouble();
-                        if (u + v > 1) (u, v) = (1 - u, 1 - v);
-                        Point start = a + e * u + f * v;
-                        Point direction = Point.Cross(e, f) * -orientation;
-                        double length = RayLength(start, direction, index);
-                        if (double.IsPositiveInfinity(length)) continue;
-                        Point p = start + direction * (length * (.15 + .7 * random.NextDouble()));
+                        bool near = focus && candidate < count;
+                        if (!TrySample(random, near, out var p)) continue;
                         double nearest = double.PositiveInfinity;
                         for (int j = 0; j < i; j++) nearest = Math.Min(nearest, (p - sites[j]).SquaredLength);
-                        if (nearest <= best) continue;
-                        best = nearest;
+                        if (nearest < spacing) continue;
+                        double score = near ? field.Score(p, i == 0 ? 1 : nearest) : nearest;
+                        if (score <= best) continue;
+                        best = score;
                         sites[i] = p;
-                        if (i == 0) break;
+                        if (density.Distribution == FragmentDistribution.Random || i == 0 && !near) break;
                     }
-                    if (best == 0) throw new InvalidSection("No distinct interior site found.");
+                    if (best == 0) throw new InvalidSection(spacing > 0 ?
+                        "No site meets MinSpacing. Reduce minimum spacing or the target count." : "No distinct interior site found.");
                 }
+            }
+
+            /// <summary>Inward rays find a filled interval even on limbs or thin walls where box sampling often misses.</summary>
+            private bool TrySample(System.Random random, bool near, out Point p)
+            {
+                p = default;
+                int index;
+                Point start, direction;
+                if (near && field.Inside)
+                {
+                    index = -1;
+                    start = field.Center;
+                    direction = Point.RandomDirection(random);
+                }
+                else
+                {
+                    index = near ? field.ChooseFace(random) :
+                        Array.BinarySearch(cumulativeArea, random.NextDouble() * cumulativeArea[cumulativeArea.Length - 1]);
+                    if (index < 0) index = ~index;
+                    var ring = shell.Faces[index].Ring;
+                    Point a = new(ring[0].Position);
+                    Point e = new Point(ring[1].Position) - a;
+                    Point f = new Point(ring[2].Position) - a;
+                    double u = random.NextDouble(), v = random.NextDouble();
+                    if (u + v > 1) (u, v) = (1 - u, 1 - v);
+                    start = a + e * u + f * v;
+                    if (near) start = field.NearSurface(index, start, random);
+                    direction = Point.Cross(e, f) * -orientation;
+                }
+                double length = RayLength(start, direction, index);
+                if (double.IsPositiveInfinity(length)) return false;
+                if (near) length = Math.Min(length, field.ExitDistance(start, direction));
+                if (!(length > 0)) return false;
+                double t = near ? .04 + .9 * random.NextDouble() : .15 + .7 * random.NextDouble();
+                p = start + direction * (length * t);
+                return true;
             }
 
             private double RayLength(Point start, Point direction, int from)
@@ -151,13 +195,20 @@ namespace Yu5h1Lib.EditorExtension
 
             // Keep arbitrary plane intersections in double precision until their common topology
             // has been resolved. Mesh positions and barycentric channels are rounded only at output.
-            private readonly struct Point
+            internal readonly struct Point
             {
                 private readonly double x, y, z;
                 internal Point(Vector3 v) : this(v.x, v.y, v.z) { }
                 private Point(double x, double y, double z) => (this.x, this.y, this.z) = (x, y, z);
                 internal Vector3 Vector => new((float)x, (float)y, (float)z);
                 internal double SquaredLength => Dot(this, this);
+                internal static Point RandomDirection(System.Random random)
+                {
+                    double z = 2 * random.NextDouble() - 1;
+                    double angle = 2 * Math.PI * random.NextDouble();
+                    double radius = Math.Sqrt(1 - z * z);
+                    return new Point(radius * Math.Cos(angle), radius * Math.Sin(angle), z);
+                }
                 internal static double Dot(Point a, Point b) => a.x * b.x + a.y * b.y + a.z * b.z;
                 internal static Point Cross(Point a, Point b) =>
                     new(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);

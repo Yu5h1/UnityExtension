@@ -43,6 +43,8 @@
 
 **[比較 Parallel 與 Voronoi](FragmentVoronoi.md)**　Kiln 和 Vector 在 Play Mode 可切換兩套預切資料。舊場景可照常播放。要試兩種切法，請從選單另建範例。
 
+**[依撞擊位置改變碎片大小](FragmentImpact.md)**　在完整模型上點滑鼠左鍵，選擇最近的預切區域。Kiln 和 Vector 共用密度設定、預覽及兩組池化流程。
+
 **[陶罐與玄武岩範例](FragmentStaticPerformance.md)**　儲存場景 → **Tools → Yu5h1Lib → Fragments → Create Static Mesh Sample** → **Play**。切換 **Vessel** 和 **Basalt**，按 **Break** 檢查切面。動畫角色則看 [Vector](FragmentCutPerformance.md)。
 
 | 來源 | 指定方式 | 擊破時 |

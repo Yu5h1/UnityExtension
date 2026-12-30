@@ -38,6 +38,7 @@ namespace Yu5h1Lib.EditorExtension
             vessel.SetRecipe(effect);
             var demo = source.gameObject.AddComponent<FragmentStaticDemo>();
             demo.SetBasalt(stone.Parallel[0], stone.Parallel[1], stoneExterior);
+            demo.SetBasaltImpacts(stone.Impact.Variants);
             demo.SetVoronoi(vessel.Voronoi, stone.Voronoi);
         }
 
@@ -60,6 +61,7 @@ namespace Yu5h1Lib.EditorExtension
             {
                 core.EnableKeyword("_EMISSION");
                 core.SetColor("_EmissionColor", core.color * .35f);
+                core.globalIlluminationFlags &= ~MaterialGlobalIlluminationFlags.EmissiveIsBlack;
                 EditorUtility.SetDirty(core);
             }
             source.sharedMaterials = new[] { body, trim };
