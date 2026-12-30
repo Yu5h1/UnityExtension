@@ -56,6 +56,26 @@ namespace Yu5h1Lib.EditorExtension
                 if (FragmentBaker.IsStale(group.Data, effect.Source, group.Root, out string reason))
                     (issues ??= new()).Add($"{group.Label} — {reason}");
             }
+            foreach (var variant in effect.Variants)
+            {
+                if (variant == null || !variant.Main || !variant.Detail ||
+                    variant.Main == variant.Detail || !float.IsFinite(variant.Center.sqrMagnitude))
+                {
+                    (issues ??= new()).Add("Missing or invalid impact variant.");
+                    continue;
+                }
+                if (!variant.MainPiecesRoot && !variant.DetailPiecesRoot &&
+                    !EditorUtility.IsPersistent(variant.Main) && !EditorUtility.IsPersistent(variant.Detail)) continue;
+                if (!variant.MainPiecesRoot || !variant.DetailPiecesRoot)
+                {
+                    (issues ??= new()).Add($"{variant.Label} — Reassign both original pre-cut groups.");
+                    continue;
+                }
+                if (FragmentBaker.IsStale(variant.Main, effect.Source, variant.MainPiecesRoot, out string main))
+                    (issues ??= new()).Add($"{variant.Label} (main) — {main}");
+                if (FragmentBaker.IsStale(variant.Detail, effect.Source, variant.DetailPiecesRoot, out string detail))
+                    (issues ??= new()).Add($"{variant.Label} (details) — {detail}");
+            }
             return issues == null ? null : string.Join("\n", issues) + "\nCheck the inputs and bake the fragment data again.";
         }
 

@@ -16,12 +16,14 @@ namespace Yu5h1Lib
         private AnimationClip clip;
         private Action hideSource;
         private bool striking;
+        private Ray? lastRay;
 
         public FragmentEffect Effect { get; private set; }
         public SkinnedMeshRenderer Source { get; private set; }
         public FragmentCrateMode Mode { get; private set; } = FragmentCrateMode.Hybrid;
         public FragmentCutMethod CutMethod { get; private set; }
         public bool HasVoronoi { get; private set; }
+        public bool HasImpactVariants => HasVoronoi && Effect.Variants.Length > 0;
         public FragmentPlayback Playback { get; private set; }
         public bool IsBroken => Playback.IsActive;
         public string LastError { get; private set; }
@@ -38,6 +40,7 @@ namespace Yu5h1Lib
             generatedMain = effect.Data;
             generatedDetail = effect.AdditionalGroups[0].Data;
             voronoi = new FragmentCutPair(groups[0], groups[1]);
+            FragmentCutPair.SetBudget(effect);
         }
 #endif
 
@@ -126,7 +129,7 @@ namespace Yu5h1Lib
         public bool SelectCut(FragmentCutMethod method)
         {
             if (striking) return false;
-            if (method == CutMethod) return true;
+            if (method == CutMethod && (!IsBroken || !lastRay.HasValue)) return true;
             if (!HasVoronoi || method is not (FragmentCutMethod.Parallel or FragmentCutMethod.Voronoi))
                 return Fail("Choose a baked cut from the generated weighted character.");
             var pair = method == FragmentCutMethod.Parallel ? parallel : voronoi;
@@ -165,7 +168,16 @@ namespace Yu5h1Lib
             return Effect.Prepare() || Fail(Effect.LastError);
         }
 
-        public bool Strike()
+        public bool Strike() => Strike(null);
+
+        /// <summary>Pick the animated surface and fracture the character in the same pose.</summary>
+        public bool StrikeAt(Ray ray) => HasImpactVariants && Strike(ray);
+
+        /// <summary>Accept screen pixels from the bottom left, ignoring the sample's controls.</summary>
+        public bool StrikeAtScreen(Vector2 pixel) =>
+            FragmentLabControls.TryRay(pixel, LastError, out var ray) && StrikeAt(ray);
+
+        private bool Strike(Ray? ray)
         {
             if (striking || IsBroken) return false;
             if (!clip || !HasBothGroups()) return Fail("Check the animation and both pre-cut groups.");
@@ -178,11 +190,17 @@ namespace Yu5h1Lib
                     velocity = Vector3.up * .65f,
                     angularVelocity = new Vector3(.18f, 0f, .8f)
                 };
-                if (!Effect.TryPlay(hit, out var playback, hideSource) || !playback.IsActive)
+                FragmentPlayback playback;
+                bool played = ray.HasValue
+                    ? Effect.TryPlayNearest(ray.Value, ref hit, out playback, hideSource)
+                    : Effect.TryPlay(hit, out playback, hideSource);
+                if (!played || !playback.IsActive)
                 {
+                    if (!played && ray.HasValue && Effect.LastError == null) return false;
                     Source.enabled = true;
                     return Fail(Effect.LastError ?? "The character hit was cancelled.");
                 }
+                lastRay = ray;
                 Playback = playback;
                 Paused = true;
                 // The default PhysX contact offset is comparable to the finger diameters.
@@ -211,8 +229,9 @@ namespace Yu5h1Lib
         public bool Replay()
         {
             if (striking) return false;
+            var ray = IsBroken ? lastRay : null;
             ResetCharacter();
-            return Strike();
+            return Strike(ray);
         }
 
         public int Push() => Playback.Push(new Vector3(0f, 3.5f, 0f));

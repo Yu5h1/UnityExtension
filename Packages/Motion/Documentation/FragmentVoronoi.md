@@ -4,7 +4,7 @@
 
 ## 直接比較切法
 
-先儲存目前場景。從 **Tools → Yu5h1Lib → Fragments** 建立下列任一展示並按 **Play**。初始為 **Parallel** 和 **Hybrid**。左側 **CUT METHOD** 控制裂紋，右上角選擇物理。展示切換的是預先烘焙的群組，擊破瞬間沒有重新切割。
+先儲存目前場景。從 **Tools → Yu5h1Lib → Fragments** 建立下列任一展示並按 **Play**。初始為 **Parallel** 和 **Hybrid**。左側 **BREAK METHOD** 控制 **Break** 按鈕使用的裂紋（舊版顯示 **CUT METHOD**），右上角選擇物理。展示切換的是預先烘焙的群組，擊破瞬間沒有重新切割。 新版另可[直接點模型，依位置選局部密度](FragmentImpact.md)。
 
 | 選單與場景 | 操作 | 預期 |
 | --- | --- | --- |

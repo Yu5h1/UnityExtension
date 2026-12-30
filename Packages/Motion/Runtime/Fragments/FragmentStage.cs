@@ -14,6 +14,8 @@ namespace Yu5h1Lib
         internal readonly FragmentMotion Motion;
         internal readonly FragmentParticleWorld World;
         private readonly FragmentData data;
+        internal FragmentData Data => data;
+        internal readonly int Version;
         private readonly System.Func<int, IFragmentLayer> createLayer;
         private readonly int bodies;
         internal int Bodies => bodies;
@@ -28,6 +30,7 @@ namespace Yu5h1Lib
             World = world;
             Reclaimable = reclaimable;
             this.data = data;
+            Version = data.Version;
             createLayer = surface?.CreateLayer;
             bodies = motion == FragmentMotion.Procedural ? 0 : data.PieceCount;
             Groups = new Recycler<FragmentGroup>(this, Create, group => group.Dispose()) { MaxAvailable = 0 };
@@ -98,8 +101,7 @@ namespace Yu5h1Lib
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Initialize() => stages.Clear();
 
-        internal static FragmentPool Get(Scene scene, FragmentData data, FragmentMotion motion, FragmentParticleWorld world,
-            int slot, bool optional, IFragmentSurface surface)
+        internal static FragmentStage ForScene(Scene scene)
         {
             if (!stages.TryGetValue(scene, out var stage) || !stage)
             {
@@ -112,7 +114,14 @@ namespace Yu5h1Lib
                 stage.Parking = parking.transform;
                 stages[scene] = stage;
             }
-            if (stage.closing) return null;
+            return stage.closing ? null : stage;
+        }
+
+        internal static FragmentPool Get(Scene scene, FragmentData data, FragmentMotion motion, FragmentParticleWorld world,
+            int slot, bool optional, IFragmentSurface surface)
+        {
+            var stage = ForScene(scene);
+            if (!stage) return null;
             // Keep optional GPU caches distinct so a failed bind cannot change another pool's priority.
             bool reclaimable = optional && motion == FragmentMotion.PhysicsParticles;
             var key = (data, data.Version, motion, world, slot, reclaimable, surface?.GetType());

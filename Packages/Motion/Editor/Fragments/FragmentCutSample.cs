@@ -13,6 +13,7 @@ namespace Yu5h1Lib.EditorExtension
         private readonly Material inside;
         private readonly int target;
         internal readonly FragmentGroupSettings[] Parallel, Voronoi;
+        internal readonly FragmentImpactSample Impact;
 
         internal FragmentCutSample(string folder, string model, Renderer source, Material inside, int target,
             FragmentParticleWorld world)
@@ -22,6 +23,7 @@ namespace Yu5h1Lib.EditorExtension
             string cuts = ChildFolder(folder, model + " cuts");
             Parallel = Bake(FragmentCutMethod.Parallel);
             Voronoi = Bake(FragmentCutMethod.Voronoi);
+            Impact = new FragmentImpactSample(cuts, source, inside, Seed);
 
             FragmentGroupSettings[] Bake(FragmentCutMethod method)
             {
@@ -41,18 +43,24 @@ namespace Yu5h1Lib.EditorExtension
             return path;
         }
 
-        internal void SetRecipe(FragmentEffect effect) =>
+        internal void SetRecipe(FragmentEffect effect)
+        {
             effect.SetCutRecipe(FragmentCutMethod.Parallel, target, Seed, inside);
+            Impact.Assign(effect);
+        }
 
         /// <summary>Required GPU fragments keep their slots while parked, even after changing the model.</summary>
         internal static void Reserve(FragmentParticleWorld world, params FragmentCutSample[] models)
         {
-            int count = 0;
+            int count = 0, largest = 0;
             foreach (var model in models)
             {
                 foreach (var group in model.Parallel) count += group.Data.PieceCount;
                 foreach (var group in model.Voronoi) count += group.Data.PieceCount;
+                foreach (var variant in model.Impact.Variants)
+                    largest = Mathf.Max(largest, variant.Main.PieceCount + variant.Detail.PieceCount);
             }
+            count += largest;
             if (count > world.Capacity && !world.Configure(count, world.Floor, world.InterpolateColliders,
                 world.StabilizeRigidContacts, world.SweepPlateContacts, world.Damping, world.SettleOnStaticPlates))
                 throw new InvalidOperationException(world.LastError);

@@ -10,7 +10,7 @@ namespace Yu5h1Lib
 
     /// <summary>Prepares a source binding and reserves every required group before committing a hit.</summary>
     [DisallowMultipleComponent]
-    public sealed class FragmentEffect : MonoBehaviour
+    public sealed partial class FragmentEffect : MonoBehaviour
     {
         [SerializeField, TypeRestriction(typeof(Component), filter = typeof(FragmentSourceResolver))]
         private UnityEngine.Object _source;
@@ -128,17 +128,24 @@ namespace Yu5h1Lib
         }
 
         private void OnDisable() => Release();
-        private void OnDestroy() => pose?.Dispose();
+        private void OnDestroy()
+        {
+            RetireVariantPools();
+            pose?.Dispose();
+        }
 
-        /// <summary>Forgets only the binding. Cancel explicitly to end the current performance.</summary>
+        /// <summary>Drop the binding and idle impact caches. Cancel explicitly to end a live performance.</summary>
         public void Release()
         {
+            RetireVariantPools();
+            query = null;
             binding = null;
             boundSource = null;
             Array.Clear(slots, 0, slots.Length);
         }
 
-        public bool Prepare() => !busy && Run(false, default, null, out _);
+        /// <summary>Prewarm the ordinary recipe without replacing a live impact's slots.</summary>
+        public bool Prepare() => !busy && (LastVariantIndex < 0 || !performance.Busy) && Run(false, default, null, out _);
 
         /// <summary>Called by a UnityEvent when no extra velocity or host action is needed.</summary>
         public void Play()
@@ -162,13 +169,15 @@ namespace Yu5h1Lib
             return Run(true, hit, commit, out playback);
         }
 
-        private bool Run(bool play, FragmentHit hit, Action commit, out FragmentPlayback playback)
+        private bool Run(bool play, FragmentHit hit, Action commit, out FragmentPlayback playback,
+            int variantIndex = -1, Vector3 impactLocal = default, bool captured = false)
         {
             busy = true;
             playback = default;
             try
             {
-                if (!Bind())
+                if (variantIndex < 0) RetireVariantPools();
+                if (!Bind(variantIndex))
                 {
                     Release();
                     return false;
@@ -187,7 +196,7 @@ namespace Yu5h1Lib
                         performance.Abort();
                         return Fail($"Group {failed} has insufficient pool, particle or scene body capacity.");
                     }
-                    if (binding.Raw is SkinnedMeshRenderer skin) pose.Capture(skin);
+                    if (!captured && binding.Raw is SkinnedMeshRenderer skin) pose.Capture(skin);
                     if (!performance.Stage(slots, hit, snapshot, surface, pose, out string error))
                     {
                         performance.Abort();
@@ -200,6 +209,8 @@ namespace Yu5h1Lib
                         return Fail("The commit removed the UI host. Hide only the source image.");
                     }
                     Current = playback = performance.Begin(this, surface != null && _unscaledUI);
+                    LastVariantIndex = variantIndex;
+                    LastImpactLocal = impactLocal;
                     LastSkippedGroupCount = skipped;
                 }
                 catch
@@ -220,18 +231,20 @@ namespace Yu5h1Lib
             finally { busy = false; }
         }
 
-        private bool Bind()
+        private bool Bind(int variantIndex)
         {
             LastError = null;
             if (!Application.isPlaying || !isActiveAndEnabled) return Fail("Enable the fragment effect in Play Mode.");
             if (!_data || !_source) return Fail("Assign a source and baked FragmentData.");
-            if (_bodyBudget < 0 || (_motion != FragmentMotion.Procedural && _bodyBudget < _data.PieceCount))
+            var variant = variantIndex < 0 ? null : Variants[variantIndex];
+            var main = variant == null ? _data : variant.Main;
+            if (_bodyBudget < 0 || (_motion != FragmentMotion.Procedural && _bodyBudget < main.PieceCount))
                 return Fail("Invalid fragment body budget.");
             if (!gameObject.scene.isLoaded) return Fail("The fragment scene is unloading.");
             var adapter = ResolveSource();
-            if (!ResolveSlots(adapter, out bool changed)) return false;
+            if (!ResolveSlots(adapter, variant, out bool changed)) return false;
 #if UNITY_EDITOR
-            if (changed || adapter.Raw is SkinnedMeshRenderer)
+            if (changed || adapter.Raw is SkinnedMeshRenderer && Variants.Length == 0)
             {
                 string issue = CheckRecipe?.Invoke(this);
                 if (!string.IsNullOrEmpty(issue)) return Fail(issue);
@@ -248,23 +261,27 @@ namespace Yu5h1Lib
                 binding != adapter || ResolveSource() != adapter)
                 return Fail("The fragment binding changed during preparation.");
             // A listener can edit fields of an existing group without going through a setter.
-            if (!ResolveSlots(adapter, out changed)) return false;
+            if (variant != null && ((uint)variantIndex >= Variants.Length || Variants[variantIndex] != variant))
+                return Fail("The impact variant changed during preparation.");
+            if (!ResolveSlots(adapter, variant, out changed)) return false;
             return !changed || Fail("The fragment groups changed during preparation.");
         }
 
         private IFragmentOps ResolveSource() => _source == boundSource && _source is not IAdapterShell
             ? binding : FragmentSourceResolver.Resolve(_source);
 
-        private bool ResolveSlots(IFragmentOps adapter, out bool changed)
+        private bool ResolveSlots(IFragmentOps adapter, FragmentVariant variant, out bool changed)
         {
             var extras = AdditionalGroups;
             changed = binding == null || adapter != binding || slots.Length != extras.Length + 1;
+            if (variant != null && (extras.Length != 1 || extras[0] is not { Enabled: true, Optional: false }))
+                return Fail("Impact variants require one enabled, required detail group.");
             if (adapter is IFragmentSurface surface && !surface.Resolve(_elementName, out string error))
                 return Fail(error);
             if (slots.Length != extras.Length + 1) slots = new FragmentSlot[extras.Length + 1];
             for (int i = 0; i < slots.Length; ++i)
             {
-                if (!ResolveSlot(i, i == 0 ? null : extras[i - 1], adapter, out var slot))
+                if (!ResolveSlot(i, i == 0 ? null : extras[i - 1], adapter, variant, out var slot))
                     return i == 0 ? false : Fail($"Group {i} — {LastError}");
                 changed |= !slot.SameBinding(slots[i]);
                 slots[i] = slot;
@@ -272,12 +289,14 @@ namespace Yu5h1Lib
             return true;
         }
 
-        private bool ResolveSlot(int index, FragmentGroupSettings group, IFragmentOps adapter, out FragmentSlot slot)
+        private bool ResolveSlot(int index, FragmentGroupSettings group, IFragmentOps adapter, FragmentVariant variant,
+            out FragmentSlot slot)
         {
             slot = default;
             if (index != 0 && group == null) return Fail("Missing group settings.");
             if (group != null && !group.Enabled) return true;
-            var data = group == null ? _data : group.Data;
+            var data = variant != null ? (index == 0 ? variant.Main : variant.Detail) :
+                group == null ? _data : group.Data;
             var motion = group == null ? _motion : group.Motion;
             if (!data) return Fail("Assign baked FragmentData.");
             if (!data.Validate(adapter, motion, out string error)) return Fail(error);
@@ -290,7 +309,8 @@ namespace Yu5h1Lib
             slot.Settings = new FragmentPlaybackSettings(this, group);
             if (!slot.Settings.IsValid) return Fail("Invalid fragment motion or lifetime.");
 #if UNITY_EDITOR
-            slot.PiecesRoot = group == null ? _piecesRoot : group.PiecesRoot;
+            slot.PiecesRoot = variant != null ? (index == 0 ? variant.MainPiecesRoot : variant.DetailPiecesRoot) :
+                group == null ? _piecesRoot : group.PiecesRoot;
 #endif
             bool particles = motion == FragmentMotion.PhysicsParticles;
             if ((motion == FragmentMotion.Physics3D || particles) && !SupportsRigidPose(adapter.Raw.transform))
@@ -306,7 +326,9 @@ namespace Yu5h1Lib
                     return Fail("Assign an active fragment particle world in this scene.");
                 if (!world.Prepare()) return Fail(world.LastError);
             }
-            slot.Pool = FragmentStage.Get(scene, data, motion, world, index, slot.Optional, adapter as IFragmentSurface);
+            slot.Pool = variant == null
+                ? FragmentStage.Get(scene, data, motion, world, index, slot.Optional, adapter as IFragmentSurface)
+                : VariantPool(index, data, motion, world);
             return slot.Pool != null || Fail("The fragment stage is closing.");
         }
 

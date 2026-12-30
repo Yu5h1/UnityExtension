@@ -14,6 +14,7 @@ namespace Yu5h1Lib
         private bool hold;
 
         internal GameObject Root { get; }
+        internal FragmentData Data => pool.Data;
         internal bool Cold { get; set; }
         internal int Count => surface?.Count ?? pieces.Length;
         internal bool Intact

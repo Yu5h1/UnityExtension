@@ -8,7 +8,7 @@ using Object = UnityEngine.Object;
 namespace Yu5h1Lib.EditorExtension
 {
     /// <summary>Editor-only geometric slicing of a closed static or skinned mesh in source space.</summary>
-    public static class FragmentCutAuthoring
+    public static partial class FragmentCutAuthoring
     {
         internal static bool CanCut(Renderer source) => source && source is MeshRenderer or SkinnedMeshRenderer;
 
@@ -23,7 +23,12 @@ namespace Yu5h1Lib.EditorExtension
 
         /// <summary>Save the larger half and details as two independent groups using native 3D physics.</summary>
         public static FragmentGroupSettings[] Bake(Renderer renderer, Material inside,
-            int targetPieces, string parent, FragmentCutMethod method, int seed)
+            int targetPieces, string parent, FragmentCutMethod method, int seed) =>
+            Bake(renderer, inside, targetPieces, parent, method, seed, default);
+
+        /// <summary>Generate the same density pattern used by the source-space preview.</summary>
+        public static FragmentGroupSettings[] Bake(Renderer renderer, Material inside,
+            int targetPieces, string parent, FragmentCutMethod method, int seed, FragmentDensity density)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("Exit Play mode to cut a mesh.");
@@ -35,10 +40,7 @@ namespace Yu5h1Lib.EditorExtension
             if (!inside || !inside.shader || !EditorUtility.IsPersistent(inside))
                 throw new ArgumentException("Choose a saved interior material.");
             if (targetPieces < 2) throw new ArgumentOutOfRangeException(nameof(targetPieces), "Use at least two pieces.");
-            if (parent == null || parent != "Assets" && !parent.StartsWith("Assets/", StringComparison.Ordinal) ||
-                Array.Exists(parent.Split('/'), x => x is "." or ".." || x.Length == 0 || x.Contains('\\')) ||
-                !AssetDatabase.IsValidFolder(parent))
-                throw new ArgumentException("Choose an existing folder under Assets.");
+            ValidateParent(parent);
             var materials = renderer.sharedMaterials;
             if (materials.Length != source.subMeshCount ||
                 Array.Exists(materials, x => !x || !x.shader || !EditorUtility.IsPersistent(x)))
@@ -48,7 +50,7 @@ namespace Yu5h1Lib.EditorExtension
 
             bool skinned = renderer is SkinnedMeshRenderer;
             string folderName = skinned ? "Skin fragments" : "Mesh fragments";
-            var pieces = Cut(source, targetPieces, skinned, method, seed);
+            var pieces = Cut(source, targetPieces, skinned, method, seed, density);
             GameObject large = null, detail = null;
             string guid = null;
             try
@@ -137,10 +139,10 @@ namespace Yu5h1Lib.EditorExtension
         }
 
         internal static FragmentGeometry.Piece[] Cut(Mesh source, int targetPieces, bool skinned,
-            FragmentCutMethod method, int seed) => method switch
+            FragmentCutMethod method, int seed, FragmentDensity density = default) => method switch
         {
             FragmentCutMethod.Parallel => FragmentGeometry.Cut(source, targetPieces, skinned),
-            FragmentCutMethod.Voronoi => FragmentGeometry.CutVoronoi(source, targetPieces, skinned, seed),
+            FragmentCutMethod.Voronoi => FragmentGeometry.CutVoronoi(source, targetPieces, skinned, seed, density),
             _ => throw new ArgumentOutOfRangeException(nameof(method))
         };
 

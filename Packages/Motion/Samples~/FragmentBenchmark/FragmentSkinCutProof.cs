@@ -70,7 +70,7 @@ namespace Yu5h1Lib
             internal bool paired;
         }
 
-        internal FragmentSkinCutProof(FragmentSkinDemo demo)
+        internal FragmentSkinCutProof(FragmentSkinDemo demo, FragmentVariant variant = null)
         {
             this.demo = demo;
             var source = demo.Source.sharedMesh;
@@ -100,8 +100,8 @@ namespace Yu5h1Lib
                     tiles.Add(new List<Vector2[]>());
                 }
             }
-            Read(0, demo.Effect.Data);
-            Read(1, demo.Effect.AdditionalGroups[0].Data);
+            Read(0, variant?.Main ?? demo.Effect.Data);
+            Read(1, variant?.Detail ?? demo.Effect.AdditionalGroups[0].Data);
             CheckCoverage();
             PairCaps();
         }

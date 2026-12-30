@@ -39,8 +39,18 @@ namespace Yu5h1Lib
             effect.PiecesRoot = Main.PiecesRoot;
 #endif
             effect.AdditionalGroups = new[] { Detail };
-            effect.SetPool(1, 1, 1, Main.Data.PieceCount + Detail.Data.PieceCount);
+            SetBudget(effect);
             SetMode(effect, mode);
+        }
+
+        /// <summary>Only one impact partition or one ordinary cut is active at a time.</summary>
+        internal static void SetBudget(FragmentEffect effect)
+        {
+            int budget = effect.Data.PieceCount + effect.AdditionalGroups[0].Data.PieceCount;
+            foreach (var variant in effect.Variants)
+                if (variant != null && variant.Main && variant.Detail)
+                    budget = Mathf.Max(budget, variant.Main.PieceCount + variant.Detail.PieceCount);
+            effect.SetPool(1, 1, 1, budget);
         }
 
         internal static void SetMode(FragmentEffect effect, FragmentCrateMode mode)

@@ -19,7 +19,7 @@ namespace Yu5h1Lib
             heading = gameObject.name.ToUpperInvariant() + "   /   Fragment lab";
             subtitle = $"SKINNED MESH     /     {bones} BONES     /     2 GROUPS";
             controls = new FragmentLabControls(demo.Select, demo.Strike, demo.Push, demo.Replay,
-                demo.ResetCharacter, DrawAnimation, demo.SelectCut);
+                demo.ResetCharacter, DrawAnimation, demo.SelectCut, demo.StrikeAtScreen);
         }
 
         private void LateUpdate() => controls.UpdateView(demo.IsBroken);
@@ -51,6 +51,7 @@ namespace Yu5h1Lib
     {
         private readonly Func<FragmentCrateMode, bool> select;
         private readonly Func<FragmentCutMethod, bool> selectCut;
+        private readonly Func<Vector2, bool> strikeAt;
         private readonly Func<bool> strike, replay;
         private readonly Func<int> push;
         private readonly Action reset;
@@ -67,10 +68,12 @@ namespace Yu5h1Lib
         private static readonly Color Muted = new(.66f, .77f, .85f);
 
         internal FragmentLabControls(Func<FragmentCrateMode, bool> select, Func<bool> strike, Func<int> push,
-            Func<bool> replay, Action reset, Action<float, float> drawSelector, Func<FragmentCutMethod, bool> selectCut)
+            Func<bool> replay, Action reset, Action<float, float> drawSelector, Func<FragmentCutMethod, bool> selectCut,
+            Func<Vector2, bool> strikeAt)
         {
             this.select = select;
             this.selectCut = selectCut;
+            this.strikeAt = strikeAt;
             this.strike = strike;
             this.push = push;
             this.replay = replay;
@@ -123,6 +126,44 @@ namespace Yu5h1Lib
             return enabled && GUI.Button(rect, GUIContent.none, GUIStyle.none);
         }
 
+        /// <summary>The same scaled rectangles govern IMGUI rendering and screen-space picking.</summary>
+        private readonly struct Layout
+        {
+            internal readonly float Scale;
+            internal readonly Rect Header, Footer, Status, Cut, Impact, Warning;
+
+            internal Layout(float scale)
+            {
+                Scale = scale;
+                float x = (Screen.width / scale - 900f) / 2f;
+                float y = Screen.height / scale - 87;
+                Header = new Rect(x, 20, 900, 68);
+                Footer = new Rect(x, y, 900, 67);
+                Status = new Rect(x, 98, 228, 84);
+                Cut = new Rect(x, 192, 228, 84);
+                Impact = new Rect(x, 286, 228, 66);
+                Warning = new Rect(x, y - 55, 900, 55);
+            }
+
+            internal bool Covers(Vector2 point, bool warning) =>
+                Header.Contains(point) || Footer.Contains(point) || Status.Contains(point) ||
+                Cut.Contains(point) || Impact.Contains(point) || warning && Warning.Contains(point);
+        }
+
+        private static float Scale => Mathf.Min(Screen.width / 952f, Screen.height / 564f);
+
+        internal static bool TryRay(Vector2 pixel, string error, out Ray ray)
+        {
+            ray = default;
+            var camera = Camera.main;
+            float scale = Scale;
+            if (scale <= 0f || !camera || !camera.pixelRect.Contains(pixel)) return false;
+            var mouse = new Vector2(pixel.x, Screen.height - pixel.y) / scale;
+            if (new Layout(scale).Covers(mouse, !error.IsEmpty())) return false;
+            ray = camera.ScreenPointToRay(pixel);
+            return true;
+        }
+
         internal void Draw(FragmentEffect effect, FragmentCrateMode mode, bool broken, bool complete, string error,
             string heading, string subtitle, string state, float progress, FragmentCutMethod? cut)
         {
@@ -132,16 +173,25 @@ namespace Yu5h1Lib
             title ??= Label(23, true);
             var matrix = GUI.matrix;
             Color color = GUI.color;
-            float scale = Mathf.Min(Screen.width / 952f, Screen.height / 564f);
+            float scale = Scale;
             if (scale <= 0) return;
+            bool impacts = cut.HasValue && effect.Variants.Length > 0;
+            var input = Event.current;
+            if (impacts && complete && !broken && input.type == EventType.MouseDown &&
+                input.button == 0 && GUIUtility.hotControl == 0)
+            {
+                var mouse = input.mousePosition;
+                if (strikeAt(new Vector2(mouse.x, Screen.height - mouse.y))) input.Use();
+            }
+            var layout = new Layout(scale);
+            int selected = broken && impacts ? effect.LastVariantIndex : -1;
+            var impact = (uint)selected < (uint)effect.Variants.Length ? effect.Variants[selected] : null;
             try
             {
-                GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
-                float width = Screen.width / scale;
-                float h = Screen.height / scale;
-                float x = (width - 900f) / 2f;
-                float y = h - 87;
-                Fill(new Rect(x, 20, 900, 68), Navy);
+                GUI.matrix = Matrix4x4.Scale(new Vector3(layout.Scale, layout.Scale, 1));
+                float x = layout.Header.x;
+                float y = layout.Footer.y;
+                Fill(layout.Header, Navy);
                 Fill(new Rect(x, 20, 4, 68), Mint);
                 Caption(new Rect(x + 18, 27, 360, 30), heading, title, Color.white);
                 Caption(new Rect(x + 19, 57, 396, 20), subtitle, small, Muted);
@@ -151,7 +201,7 @@ namespace Yu5h1Lib
                     select(FragmentCrateMode.PhysicsParticles);
                 if (Button(x + 764, 35, 120, "Hybrid", mode == FragmentCrateMode.Hybrid))
                     select(FragmentCrateMode.Hybrid);
-                Fill(new Rect(x, y, 900, 67), Navy);
+                Fill(layout.Footer, Navy);
                 Fill(new Rect(x, y, 900 * progress, 3), Mint);
                 drawSelector(x, y + 16);
                 if (Button(x+458, y+16, 120, "Break", false, !broken, true)) strike();
@@ -161,26 +211,33 @@ namespace Yu5h1Lib
                 string groups = mode == FragmentCrateMode.Hybrid
                     ? effect.Motion == FragmentMotion.PhysicsParticles ? "Particles   /   Rigidbody" : "Rigidbody   /   Particles"
                     : mode == FragmentCrateMode.PhysicsParticles ? "Particles   /   Particles" : "Rigidbody   /   Rigidbody";
-                Fill(new Rect(x, 98, 228, 84), Navy);
+                Fill(layout.Status, Navy);
                 Caption(new Rect(x+14, 104, 203, 22), state, command, Amber);
                 Caption(new Rect(x+15, 128, 205, 21), groups, text, Color.white);
                 string counts = complete
-                    ? $"{effect.Data.PieceCount} MAIN    +    {effect.AdditionalGroups[0].Data.PieceCount} DETAIL"
+                    ? $"{(impact?.Main ?? effect.Data).PieceCount} MAIN    +    {(impact?.Detail ?? effect.AdditionalGroups[0].Data).PieceCount} DETAIL"
                     : "GROUP DATA MISSING";
                 Caption(new Rect(x+15, 152, 205, 21), counts, small, Muted);
                 if (cut.HasValue)
                 {
-                    Fill(new Rect(x, 192, 228, 84), Navy);
-                    Caption(new Rect(x+15, 198, 198, 21), "CUT METHOD", small, Muted);
-                    if (Button(x+14, 224, 97, "Parallel", cut == FragmentCutMethod.Parallel))
+                    Fill(layout.Cut, Navy);
+                    Caption(new Rect(x+15, 198, 198, 21), impacts ? "BREAK METHOD" : "CUT METHOD", small, Muted);
+                    if (Button(x+14, 224, 97, "Parallel", impact == null && cut == FragmentCutMethod.Parallel))
                         selectCut(FragmentCutMethod.Parallel);
-                    if (Button(x+117, 224, 97, "Voronoi", cut == FragmentCutMethod.Voronoi))
+                    if (Button(x+117, 224, 97, "Voronoi", impact == null && cut == FragmentCutMethod.Voronoi))
                         selectCut(FragmentCutMethod.Voronoi);
+                }
+                if (impacts)
+                {
+                    Fill(layout.Impact, Navy);
+                    Caption(new Rect(x+15, 294, 198, 20), "LOCAL VORONOI", small, impact == null ? Muted : Mint);
+                    Caption(new Rect(x+15, 315, 198, 25), impact != null ? $"Impact   /   {impact.Label}" :
+                        broken ? "Reset to aim again" : "Click the model to break", text, Color.white);
                 }
                 if (!complete) error = "Rebuild the sample to restore both groups.";
                 if (!string.IsNullOrEmpty(error))
                 {
-                    Fill(new Rect(x, y - 55, 900, 55), Navy);
+                    Fill(layout.Warning, Navy);
                     var warning = new GUIStyle(text) { wordWrap = true };
                     Caption(new Rect(x + 12, y - 55, 874, 55), error, warning, Amber);
                 }
