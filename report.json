@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-12-30T15:46:59.815603+00:00",
+  "updated_at": "2026-12-30T16:33:06.068760+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -3474,7 +3474,7 @@
       "id": "timer-refactor",
       "title": "Timer 重構：計時、重複與套用各司其職",
       "status": "in_progress",
-      "summary": "分工已定案：Timer 跑一輪並給出進度，次數與循環交給 Repeater，Driver 只收進度或影格。KFC A005 與 VCP 思考提示已改接並驗證。待做的有 Timer 的進度輸出與三項修正、元件版 Repeater、Driver 收進度，以及 VCP 剩餘改接後退役內建重複。",
+      "summary": "設計已全部定案：Timer 跑一輪並給出進度，次數與循環交給 Repeater，換圖與材質各自收進度。KFC A005 與 VCP 思考提示已改接並驗證。待做的有 Timer 的進度輸出與修正、元件版 Repeater、KFC 讀取圖示改接並拿掉 SpriteFramePlayer 的時鐘，以及 VCP 剩餘改接後退役內建重複。",
       "goal_ref": {
         "document": "Documentation/Timer_Refactor.md#問題與目標"
       },
@@ -3585,7 +3585,7 @@
         },
         {
           "id": "timer-core-fixes",
-          "title": "修正 Core Timer：Stop(true) 會在下一次更新完成、接續下一輪時保留零頭（改 Core 前先取得使用者授權） [Timer 要補的地方](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#timer-要補的地方)",
+          "title": "修正 Core Timer：Stop(true) 在下一次更新完成；接續下一輪時保留零頭、不補跑錯過的輪數（改 Core 前先取得使用者授權） [Timer 要補的地方](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#timer-要補的地方)",
           "status": "planned",
           "activity": [
             {
@@ -3593,12 +3593,18 @@
               "actor": "claude",
               "at": "2026-12-30T15:46:20.170351+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "updated",
+              "actor": "claude",
+              "at": "2026-12-30T16:33:06.068760+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
             }
           ]
         },
         {
           "id": "repeater-component",
-          "title": "新增元件版 Repeater：可存進 Prefab、重新啟用時重置、全部播完通知一次 [元件版 Repeater](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#元件版-repeater待新增)",
+          "title": "新增 Yu5h1Lib.Behaviours.Repeater：可存進 Prefab、重新啟用時重置、全部播完通知一次；補測 6000.3.9f1 與執行檔 [元件版 Repeater](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#元件版-repeater待新增)",
           "status": "planned",
           "activity": [
             {
@@ -3612,18 +3618,30 @@
               "actor": "claude",
               "at": "2026-12-30T15:46:59.815603+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "updated",
+              "actor": "claude",
+              "at": "2026-12-30T16:33:06.068760+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
             }
           ]
         },
         {
           "id": "driver-progress-input",
-          "title": "影格換算與 Driver 改收進度或時間，既有循環資產的速度與順序不變 [Driver 與影格換算](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#driver-與影格換算)",
+          "title": "SpriteFramePlayer 與 MaterialController 收進度；材質 Driver 只收數值，既有循環資產的速度與順序不變 [換圖與材質](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#換圖與材質)",
           "status": "planned",
           "activity": [
             {
               "event": "created",
               "actor": "claude",
               "at": "2026-12-30T15:46:20.170351+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "updated",
+              "actor": "claude",
+              "at": "2026-12-30T16:33:06.068760+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
             }
           ]
@@ -3659,6 +3677,61 @@
               "event": "created",
               "actor": "claude",
               "at": "2026-12-30T15:46:20.170351+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "kfc-loading-timer",
+          "title": "KFC 讀取圖示與測試場景改用 Timer 加 Repeater [改接的先後](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#改接的先後)",
+          "status": "planned",
+          "waits_for": [
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "timer-progress-output"
+            },
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "timer-core-fixes"
+            },
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "repeater-component"
+            },
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "driver-progress-input"
+            }
+          ],
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-30T16:33:06.068760+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "sprite-player-clock-removal",
+          "title": "移除 SpriteFramePlayer 的時鐘、fps 與播放控制成員 [換圖與材質](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#換圖與材質)",
+          "status": "planned",
+          "waits_for": [
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "kfc-loading-timer"
+            }
+          ],
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-30T16:33:06.068760+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
             }
           ]
