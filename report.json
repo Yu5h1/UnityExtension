@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-12-30T16:33:06.068760+00:00",
+  "updated_at": "2026-12-30T16:54:11.180501+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -3474,11 +3474,55 @@
       "id": "timer-refactor",
       "title": "Timer 重構：計時、重複與套用各司其職",
       "status": "in_progress",
-      "summary": "設計已全部定案：Timer 跑一輪並給出進度，次數與循環交給 Repeater，換圖與材質各自收進度。KFC A005 與 VCP 思考提示已改接並驗證。待做的有 Timer 的進度輸出與修正、元件版 Repeater、KFC 讀取圖示改接並拿掉 SpriteFramePlayer 的時鐘，以及 VCP 剩餘改接後退役內建重複。",
+      "summary": "進度輸出、接續、Stop(true) 修正、元件版 Repeater 與 Driver 的進度入口已實作，批次模式在兩個編輯器通過。VCP 閒置動作的場景存檔方式待決定，內建重複的退役等它；KFC 讀取圖示改接與 SpriteFramePlayer 時鐘移除是下一階段。",
       "goal_ref": {
         "document": "Documentation/Timer_Refactor.md#問題與目標"
       },
       "completed_items": [
+        {
+          "id": "timer-core-fixes",
+          "title": "修正 Core Timer：Stop(true) 在下一次更新完成；Continue 接續下一輪保留零頭、不補跑錯過的輪數（Core 5b6f68d） [Timer 要補的地方](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#timer-要補的地方)",
+          "status": "done",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-30T15:46:20.170351+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "updated",
+              "actor": "claude",
+              "at": "2026-12-30T16:33:06.068760+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "done",
+              "actor": "claude",
+              "at": "2026-12-30T16:54:11.181Z",
+              "session_id": "983b172b-4d4c-4fdb-a066-65b2d0e7d6ad"
+            }
+          ]
+        },
+        {
+          "id": "timer-progress-output",
+          "title": "Behaviours.Timer 送出進度 0 到 1，結束前必定送到 1（UnityExtension 50797b4） [Timer 要補的地方](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#timer-要補的地方)",
+          "status": "done",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-30T15:46:20.170351+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "done",
+              "actor": "claude",
+              "at": "2026-12-30T16:54:11.180501+00:00",
+              "session_id": "983b172b-4d4c-4fdb-a066-65b2d0e7d6ad"
+            }
+          ]
+        },
         {
           "id": "consumer-survey",
           "title": "盤點受影響專案並寫出各專案的改接方式（2026-12-27） [受影響的專案](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#受影響的專案)",
@@ -3559,53 +3603,28 @@
       "pending_items": [
         {
           "id": "vcp-consumer-migration",
-          "title": "確認 VCP 完成兩項改接：vcp_AudioClient 的閒置動作、移除重複次數的寫入 [給 VCP 的需求](/document/?scope=unity-extension&path=Documentation%2FRequirements.Virtual-Chat-Partner.md)",
-          "status": "planned",
+          "title": "確認 VCP 完成兩項改接：移除重複次數的寫入已完成（VCP cc22459）；vcp_AudioClient 的閒置動作待改 [給 VCP 的需求](/document/?scope=unity-extension&path=Documentation%2FRequirements.Virtual-Chat-Partner.md)",
+          "status": "blocked",
           "activity": [
             {
               "event": "created",
               "actor": "claude",
               "at": "2026-12-27T07:13:59.350347+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
-            }
-          ]
-        },
-        {
-          "id": "timer-progress-output",
-          "title": "Behaviours.Timer 送出進度 0 到 1，結束前必定送到 1 [Timer 要補的地方](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#timer-要補的地方)",
-          "status": "planned",
-          "activity": [
-            {
-              "event": "created",
-              "actor": "claude",
-              "at": "2026-12-30T15:46:20.170351+00:00",
-              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
-            }
-          ]
-        },
-        {
-          "id": "timer-core-fixes",
-          "title": "修正 Core Timer：Stop(true) 在下一次更新完成；接續下一輪時保留零頭、不補跑錯過的輪數（改 Core 前先取得使用者授權） [Timer 要補的地方](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#timer-要補的地方)",
-          "status": "planned",
-          "activity": [
-            {
-              "event": "created",
-              "actor": "claude",
-              "at": "2026-12-30T15:46:20.170351+00:00",
-              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
             },
             {
               "event": "updated",
               "actor": "claude",
-              "at": "2026-12-30T16:33:06.068760+00:00",
-              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+              "at": "2026-12-30T16:54:11.180501+00:00",
+              "session_id": "983b172b-4d4c-4fdb-a066-65b2d0e7d6ad"
             }
-          ]
+          ],
+          "blocked_reason": "場景一存檔會改寫 282 個其他物件並丟掉舊欄位資料，存檔方式待使用者決定 [改接時的場景存檔](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#改接時的場景存檔)"
         },
         {
           "id": "repeater-component",
-          "title": "新增 Yu5h1Lib.Behaviours.Repeater：可存進 Prefab、重新啟用時重置、全部播完通知一次；補測 6000.3.9f1 與執行檔 [元件版 Repeater](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#元件版-repeater待新增)",
-          "status": "planned",
+          "title": "Yu5h1Lib.Behaviours.Repeater 已實作並在 6000.3.9f1、6000.6.0f1 驗證（50797b4）；執行檔尚未測 [元件版 Repeater](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#元件版-repeater待新增)",
+          "status": "in_progress",
           "activity": [
             {
               "event": "created",
@@ -3624,13 +3643,19 @@
               "actor": "claude",
               "at": "2026-12-30T16:33:06.068760+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "started",
+              "actor": "claude",
+              "at": "2026-12-30T16:54:11.180501+00:00",
+              "session_id": "983b172b-4d4c-4fdb-a066-65b2d0e7d6ad"
             }
           ]
         },
         {
           "id": "driver-progress-input",
-          "title": "SpriteFramePlayer 與 MaterialController 收進度；材質 Driver 只收數值，既有循環資產的速度與順序不變 [換圖與材質](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#換圖與材質)",
-          "status": "planned",
+          "title": "SpriteFramePlayer 與 MaterialController 收進度、材質 Driver 只收數值已實作（50797b4）；既有循環資產的畫面待使用者在 Unity 看 [換圖與材質](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#換圖與材質)",
+          "status": "in_progress",
           "activity": [
             {
               "event": "created",
@@ -3643,6 +3668,12 @@
               "actor": "claude",
               "at": "2026-12-30T16:33:06.068760+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "started",
+              "actor": "claude",
+              "at": "2026-12-30T16:54:11.180501+00:00",
+              "session_id": "983b172b-4d4c-4fdb-a066-65b2d0e7d6ad"
             }
           ]
         },

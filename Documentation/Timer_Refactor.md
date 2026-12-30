@@ -2,7 +2,7 @@
 
 > Task ID: timer-refactor
 
-> 狀態：設計已全部定案（2026-12-31）。消費端改接進行到一半；進度輸出、元件版 Repeater、KFC 讀取圖示的改接與內建重複的退役尚未實作。
+> 狀態：設計已全部定案（2026-12-31）。進度輸出、接續、`Stop(true)` 修正、元件版 Repeater 與 Driver 的進度入口已實作。VCP 閒置動作的場景改接、KFC 讀取圖示的改接與內建重複的退役尚未完成。
 >
 > 本文件擁有時間、重複與影格換算的分工，Timer 的修正與退役，以及受影響專案的盤點與改接方式。Repeater 與 Resolver 家族的設計在 [原子組件](../.agents/plans/AtomicComponents.md)，補間的播放控制與 KFC `DOSpriteAnimation` 的遷移條件在 [TweenBehaviour 遷移計畫](TweenBehaviour-Migration-Plan.md)，進度在 [Timer 任務卡](../report.json)。
 
@@ -74,10 +74,13 @@ Yu5h1Lib
 | 等待物件綁定單一輪 | 已實作（Core `799c47c`）。每次 `Start()` 是新的一輪，舊的 `Wait` 碰不到新一輪。 |
 | KFC A005 陷阱 | 已改接（KFC `b8637af`，2026-11-17）。[驗證紀錄](file:///W:/UnityProject/KFC/Documentation/TentacleTrap-Validation.md) |
 | VCP 思考提示 | 已改接（VCP `cfa8249`，2026-11-17）。[驗證紀錄](file:///W:/UnityProject/Virtual-Chat-Partner/Documentation/ThinkingTimer-Validation.md) |
-| VCP `vcp_AudioClient` 的閒置動作 | 仍用內建重複。 |
+| VCP `vcp_AudioClient` 的閒置動作 | 仍用內建重複。2026-12-31 以 Editor 腳本試接，接線可存回並讀出，但存檔會連帶改寫其他物件，已還原，見[改接時的場景存檔](#改接時的場景存檔)。 |
+| VCP 重複次數的寫入 | 已刪除（VCP `cc22459`），VCP 編譯通過。 |
 | Timer 內建重複 | 仍在 Core。[Timer](../../Core/Runtime/Source/Timer.cs) · [TimerEvent](../../Core/Runtime/Source/TimerEvent.cs) · [Behaviours.Timer](../Packages/common/Runtime/Animation/Timer.cs) |
-| Driver 層 | 材質 Driver 與 `SpriteFramePlayer` 都能以 `SetFrame(int)` 指定影格，但自動播放時各自讀時間，沒有收進度的入口。見 [換圖與材質](#換圖與材質)。 |
-| 自動測試 | Timer 與 Repeater 都沒有測試。既有證據是上面兩份驗證紀錄與 [KFC 計時與 Tween 接線](Tween-Unity-Validation.md#kfc-計時與-tween-接線)。 |
+| 進度輸出、接續、`Stop(true)` | 已實作（Core `5b6f68d`、UnityExtension `50797b4`）。 |
+| 元件版 `Repeater` | 已實作。[Repeater](../Packages/common/Runtime/Resolver/Repeater.cs) |
+| Driver 層 | `SpriteFramePlayer` 與 `MaterialController` 能收進度，材質 Driver 只收數值。`SpriteFramePlayer` 的時鐘仍保留給 KFC。見 [換圖與材質](#換圖與材質)。 |
+| 批次驗證 | 2026-12-31 在 6000.6.0f1 與 6000.3.9f1 以隔離專案的 PlayMode 測試通過[下列項目](#進度元件版-repeater-與-driver)。測試專案是暫時的，套件內沒有 Timer 與 Repeater 的測試。 |
 
 ## 設計
 
@@ -117,7 +120,7 @@ Yu5h1Lib
 
 獨立的 `RepeaterObject` 資產檔被多處引用時共用同一份次數，這是刻意的全域共享（見 [原子組件](../.agents/plans/AtomicComponents.md)），維持不變。
 
-它與 `RepeaterObject` 使用同一個 Core `Repeater` 與相同的 `Resolve()`、`_resolving`、`_resolved`，另外負責兩件 SO 版做不到的事：
+它與 `RepeaterObject` 使用同一個 Core `Repeater` 與相同的 `Resolve()`、`_resolving`、`_resolved`，另外負責兩件 SO 版做不到的事（「全部播完」的事件是 `_finished`）：
 
 - **重新啟用時重置次數。** 與 Timer 掛在同一個物件上，物件停用再啟用後，計時與次數都從頭開始。沒有經過停用就要重新開始一段時，由呼叫端先呼叫 `Reset()`。
 - **全部播完時通知一次。** 最後一輪結束時 Timer 照常呼叫 `Resolve()`，這時已沒有次數，元件發出「全部播完」。`count` = 0 時首輪結束就發出；一直循環時不會發出；同一段只發一次，重置後才會再發。
@@ -145,6 +148,8 @@ Yu5h1Lib
 |---|---|
 | `Image`／`SpriteRenderer` 的圖 | `Behaviours.Timer` 的進度 → `SpriteFramePlayer` → 換圖。不經過 `MaterialController`。 |
 | 材質的貼圖或 UV | `Behaviours.Timer` 的進度 → `MaterialController` → 材質 Driver → 材質。沒有終點的循環由 `MaterialController` 提供時間。 |
+
+收進度的方法是 `SpriteFramePlayer.SetProgress(float)` 與 `MaterialController.SetProgress(float)`。收到進度後自動播放停止；`MaterialController.SetFrame(int)` 相同，否則[常見組合](#責任分工)的手動指定影格會在下一次更新被蓋掉，2026-12-31 盤點沒有既有接線或程式依賴舊行為。`MaterialController` 在 `SetDriver` 之後回到自動播放。`MaterialDriver.Drive(materials)`（自行帶入縮放時間）保留給 KFC 的 `KfcSpriteFrameSample`。
 
 兩端都不引用 Timer，只收數值。有三個現成的理由：`TextureScrollDriver` 是連續捲動，沒有終點；KFC 齒輪按鈕由事件手動指定影格，沒有計時；補間的暫停與反播由 runner 管理，進度不一定來自 Timer。材質 Driver 又是可被多個物件共用的資產，不能保存某一輪的計時狀態。
 
@@ -186,6 +191,8 @@ fps 只留給沒有終點的材質循環，換圖不再使用。`FrameStepResolv
 | `Stop(true)` 沒有效果 | 預設的 `TimeStamp` 模式下，下一次 `Tick()` 重算 `time`，蓋掉 `Stop()` 設的值，計時照原本的長度跑完。`Cumulative` 模式則會在下一次 `Tick()` 完成。 | 兩種模式一致：下一次 `Tick()` 完成並通知。`Stop(false)` 維持立即停止、不通知。 |
 | 再啟動時丟掉零頭 | 每輪以當下時間重新起算，超出長度的部分被丟掉，內建重複與 `Start()` 都是如此。KFC A005 設定 5 秒，實測間隔 5.020 秒。輪長越短，累積誤差的比例越大。 | 由 Repeater 接續的下一輪把零頭算進去，長時間平均等於設定的長度。停頓超過一輪時不補跑，只保留不足一輪的零頭。 |
 | 沒有對外的進度 | `Behaviours.Timer` 的計時器是私有欄位，也沒有進度事件。`TimerEvent` 的 `_Update` 傳出整個 Timer，接收端得認識 Timer。 | `Behaviours.Timer` 以 `UnityEvent<float>` 每幀送出進度數值（0 到 1）。 |
+
+實作的名稱：進度事件是 `Behaviours.Timer` 的 `_Progressed`，接續入口是 Core `Timer.Continue()` 與 `Behaviours.Timer.Continue()`。上一輪不是跑滿長度結束時（`Stop`、重新啟用、尚未完成），`Continue()` 與 `Start()` 相同。
 
 設計限制：
 
@@ -337,6 +344,10 @@ VCP 的兩項改接與內建重複的退役不等這些工作。
 
 目前正式內容的重複都是一直循環，有限次數只出現在 MotionGen 的測試場景。
 
+### 改接時的場景存檔
+
+`vcp_AudioClient.unity` 很久沒有存過。2026-12-31 以 6000.6.0f1 改接後存檔，除了目標的 Timer 與新增的 `RepeaterObject`，另有 282 個物件被重新序列化，其中目前腳本已沒有的欄位資料會消失（例如 `PlayerPreferences` 的 `SaveOnChanged`、`defaultSetting`，以及 `_selected`、`_deselected`、`binding`、`skipIndices`）。事件接線除了新增的兩筆沒有增減。這次改接因此還原，存檔方式待使用者決定。VCP 改接完成前不移除內建重複。
+
 ## 決策理由與替代方案
 
 - **Timer 不繼承 `Resolver<T>`。** 繼承後序列化事件名會變成 `resolved`，與 Timer 既有的 `completed` 語意衝突。Timer 是 Repeater 的使用者，兩者各自獨立。
@@ -385,6 +396,10 @@ VCP 的兩項改接與內建重複的退役不等這些工作。
 | `Stop(true)` | 兩種計時模式都在下一次 `Tick()` 完成並通知一次。`Stop(false)` 不通知。 |
 | 單次消費端 | [受影響的使用點](#timer-要補的地方)行為與修正前相同。VCP 請求結束時思考提示不多跳一次。 |
 | 既有材質資產 | [使用 Driver 的資產](#使用-driver-的資產)的播放速度與影格順序不變。 |
+
+2026-12-31 的批次結果（兩個編輯器相同）：播一次、N 次、一直循環、多個實例、重新啟用、最後一格、`Stop(true/false)`、Prefab 讀回型別與 `count` 通過。0.07 秒的輪長接續 1000 輪，誤差維持在一次更新（0.02 秒）內；改用 `Start()` 時 100 輪就慢約 1 秒。停頓 0.55 秒只完成一輪。材質以測試用 Driver 資產確認換算式不變。
+
+尚未驗證：執行檔、[使用 Driver 的資產](#使用-driver-的資產)的實際畫面、VCP 請求結束時的思考提示。
 
 ### 退役
 

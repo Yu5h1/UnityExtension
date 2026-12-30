@@ -13,7 +13,7 @@
 
 | 欄位 | 內容 |
 |---|---|
-| **Status** | Outstanding（2026-12-27 提出） |
+| **Status** | Outstanding（2026-12-27 提出）。2026-12-31 接線試作通過讀回，場景存檔方式待決定，見[改接時的場景存檔](Timer_Refactor.md#改接時的場景存檔)。 |
 | **Requirement** | `Assets/Scene/vcp_AudioClient.unity` 的 `characterplatform` 不再靠 Timer 的內建重複，改成單次 Timer 完成後由場景內嵌的 `RepeaterObject` 再啟動。 |
 | **Evidence** | 2026-12-27 文字搜尋：該物件的 `Behaviours.Timer` 為 `Duration: 15`、`RepeatCount: -1`，`_Repeated` 有一筆呼叫 `CharacterOption.TryPlay`，`_FinalRepetition` 與 `_Completed` 為空。同場景 `AudioClient` 的語音開始／結束事件以停用／啟用這個元件來開關。場景在建置清單中但停用。這是 VCP 唯一仍帶非 0 `RepeatCount` 的正式資產。未以 Unity 載入核對。 |
 | **Acceptance** | 每滿 15 秒呼叫一次 `TryPlay`，沿用原有參數。語音開始時停用後不再呼叫，語音結束重新啟用後從頭計時 15 秒。該 Timer 的 `RepeatCount` 為 0，`_Repeated` 沒有接線。 |
@@ -24,7 +24,7 @@
 
 | 欄位 | 內容 |
 |---|---|
-| **Status** | Outstanding（2026-12-27 提出） |
+| **Status** | Outstanding（2026-12-27 提出）。2026-12-31 已刪除（VCP `cc22459`）並編譯通過；思考提示驗證未重跑。 |
 | **Requirement** | 刪除 `Assets/Scripts/Request/SequentialChatRequestData.cs` 第 43 行的 `ThinkingTimer.repeatCount = 0;`。 |
 | **Evidence** | 思考提示已在 VCP `cfa8249` 改由 `RepeaterObject` 計次，這一行只把舊資料的次數歸零。`ChatScene.unity` 內 `ThinkingTimer` 的 `RepeatCount` 已是 0（2026-12-27 文字搜尋）。這是 VCP 程式中唯一仍碰重複成員的地方。 |
 | **Acceptance** | VCP 的程式不再讀寫 Timer 的重複成員，編譯通過，[思考與提醒計時驗證](file:///W:/UnityProject/Virtual-Chat-Partner/Documentation/ThinkingTimer-Validation.md) 的思考提示行為不變。 |
