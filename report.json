@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-12-30T15:46:20.170351+00:00",
+  "updated_at": "2026-12-30T15:46:59.815603+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -3598,13 +3598,19 @@
         },
         {
           "id": "repeater-component",
-          "title": "新增元件版 Repeater：每個實例各自計次、重新啟用時重置、全部播完通知一次 [元件版 Repeater](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#元件版-repeater待新增)",
+          "title": "新增元件版 Repeater：可存進 Prefab、重新啟用時重置、全部播完通知一次 [元件版 Repeater](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#元件版-repeater待新增)",
           "status": "planned",
           "activity": [
             {
               "event": "created",
               "actor": "claude",
               "at": "2026-12-30T15:46:20.170351+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            },
+            {
+              "event": "updated",
+              "actor": "claude",
+              "at": "2026-12-30T15:46:59.815603+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
             }
           ]

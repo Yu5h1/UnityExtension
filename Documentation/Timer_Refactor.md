@@ -19,7 +19,7 @@ Yu5h1Lib
 └─ UnityExtension
    ├─ common
    │  ├─ Behaviours.Timer：掛在物件上的 Timer
-   │  ├─ Repeater 的元件版（待新增）與資產版 RepeaterObject
+   │  ├─ Repeater 的元件版（待新增）與 SO 版 RepeaterObject
    │  ├─ FrameStepResolver：換算成第幾格
    │  └─ MaterialController → 材質 Driver：把結果寫進材質
    └─ Animation
@@ -44,14 +44,14 @@ Yu5h1Lib
 - 重複次數已有獨立的 `Repeater`，觸發事件（`PhysicsEventBase`）已經用它計次。Timer 留著自己的一份，同一件事有兩套寫法。
 - 逐格換圖的 `SpriteFramePlayer` 只會循環，沒有結束通知。若在它身上補播放次數與結束事件，就會出現第三套計時與計次。`Unity2DActionGame` 自製的 `SpriteAnimation` 有 28 處（19 處播一次、9 處循環），可見播一次與循環都是常見需求。
 - Timer 的進度送不到 Driver：掛在物件上的 Timer 不對外提供進度，完成的那一刻也不通知進度到 1。
-- `Repeater` 的 Unity 版只有資產形式，同一個 Prefab 的實例會共用一份次數。
+- `Repeater` 的 Unity 版只有 ScriptableObject（SO）形式。場景內嵌的 SO 不存進 Prefab，所以「Timer 加 Repeater 加 Driver」無法整組做成 Prefab。
 
 **目標**
 
 1. Timer、`TimerEvent` 與 `Behaviours.Timer` 只提供單次計時，不再有重複相關的欄位、事件與成員。
 2. 需要重複的消費端都改成「單次 Timer 加 Repeater」，行為與改接前一致。
 3. 只用單次計時的消費端不需要改程式，行為不變，場景與 Prefab 資料不遺失。
-4. 在 Inspector 就能把 Timer、Repeater 與 Driver 接成播一次、播 N 次或一直循環，每個 Prefab 實例各自計數。
+4. 在 Inspector 就能把 Timer、Repeater 與 Driver 接成播一次、播 N 次或一直循環，整組可以存成 Prefab。
 
 **非目標**
 
@@ -109,9 +109,11 @@ Yu5h1Lib
 
 ### 元件版 Repeater（待新增）
 
-`RepeaterObject` 是資產。內嵌在場景時每個場景各有一份；存成 Prefab 的子資產時，同一個 Prefab 的所有實例指向同一份，次數會互相干擾。資產共用是刻意的設計（見 [原子組件](../.agents/plans/AtomicComponents.md)），所以另外提供掛在物件上的 MonoBehaviour 版，讓每個實例各有自己的次數。
+`RepeaterObject` 是 SO。內嵌的 SO 靠場景序列化保存，每個場景物件各有一份；SO 的子資產只放在 SO 主資產底下，內嵌的 SO 不存進 Prefab。要把「Timer 加 Repeater 加 Driver」整組存成 Prefab，Repeater 必須是掛在物件上的 MonoBehaviour 版。
 
-它與 `RepeaterObject` 使用同一個 Core `Repeater` 與相同的 `Resolve()`、`_resolving`、`_resolved`，另外負責兩件資產版做不到的事：
+獨立的 `RepeaterObject` 資產檔被多處引用時共用同一份次數，這是刻意的全域共享（見 [原子組件](../.agents/plans/AtomicComponents.md)），維持不變。
+
+它與 `RepeaterObject` 使用同一個 Core `Repeater` 與相同的 `Resolve()`、`_resolving`、`_resolved`，另外負責兩件 SO 版做不到的事：
 
 - **重新啟用時重置次數。** 與 Timer 掛在同一個物件上，物件停用再啟用後，計時與次數都從頭開始。沒有經過停用就要重新開始一段時，由呼叫端先呼叫 `Reset()`。
 - **全部播完時通知一次。** 最後一輪結束時 Timer 照常呼叫 `Resolve()`，這時已沒有次數，元件發出「全部播完」。`count` = 0 時首輪結束就發出；一直循環時不會發出；同一段只發一次，重置後才會再發。
@@ -120,7 +122,7 @@ Yu5h1Lib
 |---|---|
 | Prefab、有限次數、需要重新啟用時從頭開始 | 元件版 |
 | 程式內部自己計次 | 直接用 Core 的 `Repeater` 欄位 |
-| 刻意讓多處共用同一份次數 | `RepeaterObject` 資產 |
+| 刻意讓多處共用同一份次數 | 獨立的 `RepeaterObject` 資產檔 |
 | 已改接的場景內嵌 `RepeaterObject` | 維持不動 |
 
 ### Driver 與影格換算
@@ -293,7 +295,7 @@ KFC 其餘 `DOSpriteAnimation` 的使用點與遷移條件在 [TweenBehaviour �
 | `IsCompleted` | 所有重複結束才為 true。 | 每輪結束時為 true，再啟動後回到 false。 |
 | 完成事件 | 整段結束觸發一次。 | 每輪結束都觸發。 |
 
-### 資產版的限制
+### SO 版的限制
 
 有限次數的重複若用 `RepeaterObject` 純場景接線，沒有「全部播完」的事件，重新啟用時也不會重置次數。這兩種需求改用[元件版 Repeater](#元件版-repeater待新增)；元件版完成前以程式接線處理，如 KFC 的 `TentacleTrap` 在自己的 `OnEnable` 裡重置。
 
@@ -306,7 +308,7 @@ KFC 其餘 `DOSpriteAnimation` 的使用點與遷移條件在 [TweenBehaviour �
 - **播放次數與結束通知不加在 `SpriteFramePlayer` 上。** 使用者要把時間交給同一種元件控制，讓各元件各司其職（2026-12-30）。次數與循環歸 Repeater，結束歸 Timer；加在播放元件上，每種 Driver 都得重做一次。
 - **Driver 不直接引用 Timer。** 直接引用寫起來較短，但連續捲動、手動指定影格與補間都沒有 Timer 可引用，共用的 Driver 資產也無法保存單一實例的計時狀態。
 - **秒數與 fps 不同時生效。** 兩者都能決定速度，同時使用會讓圖片與計時的結束時間對不上，因此有 Timer 時只看秒數。
-- **新增元件版，不改資產版的共用行為。** 資產共用是既定設計，已有場景在用；每個實例各自計數是另一種需求。
+- **新增元件版，保留 SO 版。** 場景內嵌的 SO 不存進 Prefab，整組要做成 Prefab 就需要元件版。SO 版在場景內嵌與刻意全域共享的用途不變，已有場景在用。
 - **`_resolving` 與 `_resolved` 在最後一次計次時都會觸發。** 這是 Resolver 的既定行為（2026-06-12 定案），重新開始靠 `Reset()`。
 - **舊序列化資料用改接處理，不留相容欄位。** 盤點後仍帶重複設定的資料只有兩處（VCP、MotionGen 各一），逐一改接比在 Core 留一份隱藏欄位單純。
 - **內建重複保留到消費端都改接並驗收。** 退役前確認 C# 呼叫、Scene、Prefab、實例覆寫與 UnityEvent 都沒有殘留。
