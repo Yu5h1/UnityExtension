@@ -10,8 +10,6 @@ namespace Yu5h1Lib.Behaviours
 	{
         [SerializeField,AlwaysExpanded] private CoreTimer timer;
 
-        [SerializeField] private UnityEvent<CoreTimer> _Repeated = new UnityEvent<CoreTimer>();
-        [SerializeField] private UnityEvent<CoreTimer> _FinalRepetition = new UnityEvent<CoreTimer>();
         [SerializeField] private UnityEvent<CoreTimer> _Completed = new UnityEvent<CoreTimer>();
         [SerializeField] private UnityEvent<float> _Progressed = new UnityEvent<float>();
 
@@ -50,8 +48,6 @@ namespace Yu5h1Lib.Behaviours
             _Completed?.Invoke(t);
         }
         private void OnProgressed(CoreTimer t) => _Progressed?.Invoke(Mathf.Clamp01(t.normalized));
-        private void OnRepeated(CoreTimer t) => _Repeated?.Invoke(t);
-        private void OnFinalRepetition(CoreTimer t) => _FinalRepetition?.Invoke(t);
         
         public void Stop(bool notify) => timer.Stop(notify);
         [ContextMenu(nameof(Stop))]
@@ -62,15 +58,11 @@ namespace Yu5h1Lib.Behaviours
         {
             Unregister();
             timer.Completed += OnCompleted;
-            timer.Repeated += OnRepeated;
-            timer.FinalRepetition += OnFinalRepetition;
             timer.Update += OnProgressed;
         }
         public void Unregister()
         {
             timer.Completed -= OnCompleted;
-            timer.Repeated -= OnRepeated;
-            timer.FinalRepetition -= OnFinalRepetition;            
             timer.Update -= OnProgressed;
         }
 
