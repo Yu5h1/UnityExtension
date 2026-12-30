@@ -59,7 +59,7 @@ Tween 首輪透過 `Timer.ISource` 取時間，基本 Tween 的單週期播放�
 
 ### 影格計算與顯示分工
 
-- 自動播放時，由呼叫端提供經過秒數與影格數，`FrameStepResolver` 依 FPS 算出影格索引，再交給元件的 `SetFrame(int)`。時鐘與播放位置由呼叫端管理。KFC 的 Loading 使用非縮放時間。
+- 影格怎麼換算、速度由誰決定，以 [Timer 重構計畫 § Driver 與影格換算](Timer_Refactor.md#driver-與影格換算) 為準。下表的 KFC 使用點是沒有終點的循環或手動指定影格，屬於不用 Timer 的情形：循環依 FPS 換算，播放位置由播放元件自己管理。KFC 的 Loading 使用非縮放時間。
 - `SetFrame(int)` 由各元件實作。`TextureSequenceDriver` 換上該格貼圖，`TextureSheetDriver` 依索引更新材質的 UV scale／offset，Animation 的 Sprite 播放元件指定 `Image.sprite` 或 `SpriteRenderer.sprite`。
 - KFC 保留既有 `SetSprite(int)` UnityEvent 入口，內部轉呼叫 `SetFrame(int)`，沿用原目標與參數。手動指定立即顯示該格，保留播放狀態與目前時間軸位置。驗收時分別在播放中、暫停時和停止時指定影格，核對狀態維持原值。播放中的元件於後續更新繼續按原時間軸取樣。
 

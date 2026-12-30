@@ -1,33 +1,40 @@
-# Timer 重構計畫（單次計時，重複交給 Repeater）
+# Timer 重構計畫（計時、重複與套用各司其職）
 
 > Task ID: timer-refactor
 
-> 狀態：方向已定案，消費端改接進行到一半，內建重複尚未退役。
+> 狀態：方向與分工已定案（2026-12-30 使用者同意）。消費端改接進行到一半；進度輸出、元件版 Repeater 與內建重複的退役尚未實作。
 >
-> 本文件擁有 Timer 的重構方向、受影響專案的盤點與各專案的改接方式。Repeater 與 Resolver 家族的設計在 [原子組件](../.agents/plans/AtomicComponents.md)，Tween 取用時間來源的方式在 [TweenBehaviour 遷移計畫](TweenBehaviour-Migration-Plan.md)，進度在 [Timer 任務卡](../report.json)。
+> 本文件擁有時間、重複與影格換算的分工，Timer 的修正與退役，以及受影響專案的盤點與改接方式。Repeater 與 Resolver 家族的設計在 [原子組件](../.agents/plans/AtomicComponents.md)，補間的播放控制與 KFC `DOSpriteAnimation` 的遷移條件在 [TweenBehaviour 遷移計畫](TweenBehaviour-Migration-Plan.md)，進度在 [Timer 任務卡](../report.json)。
 
 ## 系統階層與關係
 
 ```text
 Yu5h1Lib
 ├─ DotNet Core：Resolvers
-│  └─ Repeater：重複 N 次或一直重複，只管次數
-├─ Unity Core：Timer
-│  ├─ Timer：一輪計時（延遲、長度、時間來源、完成）
-│  ├─ TimerEvent：Timer 加上 Inspector 可接的事件
-│  └─ Timer.ISource：scaled／unscaled 時間來源
-└─ UnityExtension common
-   ├─ Behaviours.Timer：掛在物件上的 Timer 元件
-   └─ RepeaterObject：Repeater 的資產包裝與事件
+│  └─ Repeater：還要不要再來一次，只管次數
+├─ Unity Core
+│  ├─ Timer.ISource：時間怎麼流動（scaled／unscaled）
+│  ├─ Timer：跑一輪，給出進度與結束通知
+│  └─ TimerEvent：Timer 加上 Inspector 可接的事件
+└─ UnityExtension
+   ├─ common
+   │  ├─ Behaviours.Timer：掛在物件上的 Timer
+   │  ├─ Repeater 的元件版（待新增）與資產版 RepeaterObject
+   │  ├─ FrameStepResolver：換算成第幾格
+   │  └─ MaterialController → 材質 Driver：把結果寫進材質
+   └─ Animation
+      └─ SpriteFramePlayer：把影格寫進 Image／SpriteRenderer
 
-消費端：Timer 完成 → Repeater 計次 → 還有次數就再啟動 Timer
+進度：時間來源 → Timer ──進度 0→1──→ Resolver ──第幾格──→ Driver → 目標
+重複：Timer 結束 → Repeater ──還有次數──→ 再啟動 Timer
+                          └─全部播完──→ 回收或後續流程
 ```
 
-Timer 與 Repeater 互不引用。把兩者接起來的是消費端：場景用 UnityEvent 接線，程式在完成回呼裡呼叫。
+箭頭由場景接線或消費端程式接起來，各元件互不引用。
 
 ## 摘要
 
-Timer 目前同時負責「計一輪時間」與「重複幾次」。重構後 Timer 只計一輪，次數交給 Repeater。需要重複的地方由消費端把兩者接起來，Timer 內建的重複功能在所有消費端改接後移除。
+每個元件只做一件事：Timer 跑一輪，Repeater 決定要不要再來一次，Resolver 把進度換算成值，Driver 把值套用到目標。Timer 目前還兼管重複次數，這部分在消費端改接後移除。逐格換圖、材質動畫與一般倒數都用同一組元件組合，不各自實作播放一次、循環或結束事件。
 
 ## 問題與目標
 
@@ -35,17 +42,27 @@ Timer 目前同時負責「計一輪時間」與「重複幾次」。重構後 T
 
 - Timer 把計時與重複次數綁在一起。只想計一輪的消費端也帶著重複的欄位、事件與狀態；想重複別的東西（觸發次數、抽選次數）的消費端又用不到這份計數。
 - 重複次數已有獨立的 `Repeater`，觸發事件（`PhysicsEventBase`）已經用它計次。Timer 留著自己的一份，同一件事有兩套寫法。
+- 逐格換圖的 `SpriteFramePlayer` 只會循環，沒有結束通知。若在它身上補播放次數與結束事件，就會出現第三套計時與計次。`Unity2DActionGame` 自製的 `SpriteAnimation` 有 28 處（19 處播一次、9 處循環），可見播一次與循環都是常見需求。
+- Timer 的進度送不到 Driver：掛在物件上的 Timer 不對外提供進度，完成的那一刻也不通知進度到 1。
+- `Repeater` 的 Unity 版只有資產形式，同一個 Prefab 的實例會共用一份次數。
 
 **目標**
 
 1. Timer、`TimerEvent` 與 `Behaviours.Timer` 只提供單次計時，不再有重複相關的欄位、事件與成員。
 2. 需要重複的消費端都改成「單次 Timer 加 Repeater」，行為與改接前一致。
-3. 只用單次計時的消費端不需要改程式，場景與 Prefab 資料不遺失。
+3. 只用單次計時的消費端不需要改程式，行為不變，場景與 Prefab 資料不遺失。
+4. 在 Inspector 就能把 Timer、Repeater 與 Driver 接成播一次、播 N 次或一直循環，每個 Prefab 實例各自計數。
+
+**非目標**
+
+- 補間的暫停、反播與往返由 Tween 的 runner 管理，見 [TweenBehaviour 遷移計畫 § 責任與相容性](TweenBehaviour-Migration-Plan.md#責任與相容性)。
+- `Unity2DActionGame` 是否改用 Yu5h1Lib 尚未決定，這裡只引用它的需求，不列入改接。
 
 **完成時看得到的結果**
 
 - 各專案的程式與序列化資料裡找不到內建重複的使用（`RepeatCount` 非 0、`_Repeated`／`_FinalRepetition` 有接線、程式讀寫重複成員）。
 - Core 與 common 移除重複成員後，KFC、VCP、蹦火都能編譯，[驗收表](#驗收)的場景行為與改接前相同。
+- 一組逐格圖片播一次後觸發一次結束事件，最後一格有顯示出來；同一組元件改 Repeater 的次數就變成 N 次或一直循環。
 
 ## 現況
 
@@ -57,17 +74,30 @@ Timer 目前同時負責「計一輪時間」與「重複幾次」。重構後 T
 | VCP 思考提示 | 已改接（VCP `cfa8249`，2026-11-17）。[驗證紀錄](file:///W:/UnityProject/Virtual-Chat-Partner/Documentation/ThinkingTimer-Validation.md) |
 | VCP `vcp_AudioClient` 的閒置動作 | 仍用內建重複。 |
 | Timer 內建重複 | 仍在 Core。[Timer](../../Core/Runtime/Source/Timer.cs) · [TimerEvent](../../Core/Runtime/Source/TimerEvent.cs) · [Behaviours.Timer](../Packages/common/Runtime/Animation/Timer.cs) |
+| Driver 層 | 材質 Driver 與 `SpriteFramePlayer` 都能以 `SetFrame(int)` 指定影格，但自動播放時各自讀時間，沒有收進度的入口。見 [Driver 與影格換算](#driver-與影格換算)。 |
 | 自動測試 | Timer 與 Repeater 都沒有測試。既有證據是上面兩份驗證紀錄與 [KFC 計時與 Tween 接線](Tween-Unity-Validation.md#kfc-計時與-tween-接線)。 |
 
 ## 設計
 
 ### 責任分工
 
-| 誰 | 負責 |
+| 元件 | 只負責 | 不該知道 |
+|---|---|---|
+| 時間來源（`Timer.ISource`） | 時間怎麼流動（scaled／unscaled） | 誰在用 |
+| Timer | 一輪的延遲、長度、進度 0→1 與結束通知。每次 `Start()` 開始新的一輪。 | 次數、圖片 |
+| Repeater | 還要不要再來一次。`count` = N 表示首輪之外再 N 次，小於 0 表示一直循環。 | 時間 |
+| Resolver | 把進度換算成值，例如第幾格 | 目標是什麼 |
+| Driver | 把收到的進度或影格套用到目標（換圖、改材質） | 時間從哪來、Timer 與 Repeater 是否存在 |
+| 消費端 | 用場景接線或程式把上面幾個接起來，決定何時開始新的一段 | |
+
+次數與循環一律由 Repeater 負責，其他元件不另外提供循環選項。常見組合：
+
+| 需求 | 組合 |
 |---|---|
-| Timer | 一輪的延遲、長度、時間來源、進度與完成通知。每次 `Start()` 開始新的一輪。 |
-| Repeater | 還能再來幾次。`count` 是可以再啟動的次數，小於 0 表示一直重複。 |
-| 消費端 | 決定 Timer 完成後要不要問 Repeater、問到還有次數時要不要再啟動，以及何時重置次數。 |
+| 播一次後回收 | Timer 的進度 → Driver；Timer 結束 → 回收 |
+| 播 N 次或一直循環 | 同上，另由 Timer 結束 → Repeater → 再啟動 Timer；全部播完 → 回收 |
+| 沒有終點的背景動畫 | Driver 以時間來源與每秒格數連續播放，不用 Timer |
+| 手動指定影格 | 事件直接呼叫 Driver 的 `SetFrame(int)`，例如 KFC 齒輪按鈕的 `SetSprite(0/1)` |
 
 ### 場景接線（Inspector）
 
@@ -75,11 +105,77 @@ Timer 目前同時負責「計一輪時間」與「重複幾次」。重構後 T
 2. `RepeaterObject` 的 `_resolving`（每成功計一次就觸發）呼叫 Timer 的啟動方法，開始下一輪。
 3. `RepeaterObject` 的 `_resolved` 在最後一次成功計次時觸發，表示可再啟動的次數已用完。最後一輪跑完時，Timer 的完成事件照常觸發，這時 `Resolve()` 不再計次，也就不再啟動。
 
-`RepeaterObject` 以場景內嵌的物件建立，每個重複序列各有一份，計數互不影響。KFC A005 是已驗證的範例：[TentacleTrap](file:///W:/UnityProject/KFC/Assets/Script/FX/TentacleTrap.cs) 持有一個 `TimerEvent` 與一個 `RepeaterObject`，啟用時重置次數並啟動，停用時停止。
+已改接的場景用內嵌的 `RepeaterObject`。KFC A005 是已驗證的範例：[TentacleTrap](file:///W:/UnityProject/KFC/Assets/Script/FX/TentacleTrap.cs) 持有一個 `TimerEvent` 與一個 `RepeaterObject`，啟用時重置次數並啟動，停用時停止。新的接線用哪一種見下一節。
+
+### 元件版 Repeater（待新增）
+
+`RepeaterObject` 是資產。內嵌在場景時每個場景各有一份；存成 Prefab 的子資產時，同一個 Prefab 的所有實例指向同一份，次數會互相干擾。資產共用是刻意的設計（見 [原子組件](../.agents/plans/AtomicComponents.md)），所以另外提供掛在物件上的 MonoBehaviour 版，讓每個實例各有自己的次數。
+
+它與 `RepeaterObject` 使用同一個 Core `Repeater` 與相同的 `Resolve()`、`_resolving`、`_resolved`，另外負責兩件資產版做不到的事：
+
+- **重新啟用時重置次數。** 與 Timer 掛在同一個物件上，物件停用再啟用後，計時與次數都從頭開始。沒有經過停用就要重新開始一段時，由呼叫端先呼叫 `Reset()`。
+- **全部播完時通知一次。** 最後一輪結束時 Timer 照常呼叫 `Resolve()`，這時已沒有次數，元件發出「全部播完」。`count` = 0 時首輪結束就發出；一直循環時不會發出；同一段只發一次，重置後才會再發。
+
+| 使用情形 | 用哪一種 |
+|---|---|
+| Prefab、有限次數、需要重新啟用時從頭開始 | 元件版 |
+| 程式內部自己計次 | 直接用 Core 的 `Repeater` 欄位 |
+| 刻意讓多處共用同一份次數 | `RepeaterObject` 資產 |
+| 已改接的場景內嵌 `RepeaterObject` | 維持不動 |
+
+### Driver 與影格換算
+
+**Driver 收進度，不引用 Timer。** 有三個現成的理由：`TextureScrollDriver` 是連續捲動，沒有終點；KFC 齒輪按鈕由事件手動指定影格，沒有計時；補間的暫停與反播由 runner 管理，進度不一定來自 Timer。材質 Driver 又是可被多個物件共用的資產，不能保存某一輪的計時狀態，進度必須由外面傳入。
+
+**速度只有一個主人。**
+
+| 情形 | 誰決定速度 | 影格怎麼算 |
+|---|---|---|
+| 用 Timer 播放 | Timer 的秒數 | 由進度換算：進度 × 格數取整，進度到 1 時停在最後一格 |
+| 沒有終點、不用 Timer 的循環 | `FrameStepResolver` 的 fps | 由經過秒數換算，到底後回到第一格 |
+
+用 Timer 播放時不讀 fps。`FrameStepResolver` 目前只有依經過秒數的換算，要補上依進度的換算。
+
+現有元件與這個分工的差距：
+
+| 元件 | 現況 | 要補的 |
+|---|---|---|
+| `TextureSequenceDriver`、`TextureSheetDriver` | `Drive()` 自己讀 `Timer.Scaled.time` 再用 fps 換算；`SetFrame` 可直接指定影格。 | 時間改由呼叫端傳入，並能依進度選格。 |
+| `TextureScrollDriver` | `Drive()` 直接讀 `Time.time`。 | 時間改由呼叫端傳入。維持連續捲動，不需要進度。 |
+| `MaterialController` | 每幀呼叫 `Drive()`。`SetFrame(int)` 指定的影格會在下一次更新被自動播放蓋掉。 | 由 Timer 供應進度時，不再同時自動播放。 |
+| `SpriteFramePlayer` | 自帶時鐘與循環，沒有結束通知。`SetFrame(int)`／`SetSprite(int)` 可直接指定影格，停止狀態下不會被蓋掉。 | 能收進度換圖。播放次數與結束通知不加在它身上。 |
+
+既有資產的 fps 設定與自動循環行為維持不變，見[使用 Driver 的資產](#使用-driver-的資產)。
+
+### Timer 要補的地方
+
+2026-12-30 讀程式確認，未執行驗證。前三項在 Core，**動手前要先取得使用者授權**。只用單次計時的消費端行為不能因此改變。
+
+| 問題 | 現在的行為 | 修正要達到的結果 |
+|---|---|---|
+| 完成時不通知進度 | 完成的那一次 `Tick()` 只發 `Completed`，不發 `Update`。最後一次收到的進度小於 1；單格時間比一次更新還短時，最後一格不會顯示。另外，那一刻的 `normalized` 可能大於 1，長度為 0 時則是 0。 | Driver 在結束通知之前收到剛好為 1 的進度，進度一律落在 0 到 1。 |
+| `Stop(true)` 沒有效果 | 預設的 `TimeStamp` 模式下，下一次 `Tick()` 重算 `time`，蓋掉 `Stop()` 設的值，計時照原本的長度跑完。`Cumulative` 模式則會在下一次 `Tick()` 完成。 | 兩種模式一致：下一次 `Tick()` 完成並通知。`Stop(false)` 維持立即停止、不通知。 |
+| 再啟動時丟掉零頭 | 每輪以當下時間重新起算，超出長度的部分被丟掉，內建重複與 `Start()` 都是如此。KFC A005 設定 5 秒，實測間隔 5.020 秒。輪長越短，累積誤差的比例越大。 | 由 Repeater 接續的下一輪把零頭算進去，長時間平均等於設定的長度。 |
+| 沒有對外的進度 | `Behaviours.Timer` 的計時器是私有欄位，也沒有進度事件。`TimerEvent` 的 `_Update` 傳出整個 Timer，接收端得認識 Timer。 | `Behaviours.Timer` 以事件送出進度數值（0 到 1）。這一項在 common，不動 Core。 |
+
+設計限制：
+
+- **`Stop(true)` 不在呼叫當下直接完成。** VCP 在請求結束時呼叫 `Stop()`，當下若立刻發出完成，思考提示會再計一次、重新啟動並改寫對話框文字。`TimerEventHandler` 停用時也會呼叫 `Stop()`，當下完成會讓事件在停用時觸發。改成下一次 `Tick()` 完成則兩處都不受影響，因為之後不再推進。這也是 `Cumulative` 模式現有的行為。
+- **接續與重新開始分開。** `Start()` 維持從當下時間重新起算。`RouteTracer` 與 VCP 思考提示都在完成回呼裡呼叫 `Start()`，零頭若算在 `Start()` 上會改變它們的節奏。接續下一輪另有入口，消費端要明確改接才會生效。
+
+受影響的使用點：
+
+| 修正 | 使用點 | 影響 |
+|---|---|---|
+| 完成時通知進度 1 | 訂閱 `Update` 的 VCP `vcpAnimationController`（表情淡入）、KFC `FX_SpriteRendererReceiver`（特效強度）、Combat-Aesthetics `RouteTracer`（沿路徑移動）。VCP `BlinkController` 也有訂閱，但眨眼流程目前沒有被啟動。 | 若改在 Core 的 `Update` 補發，三處都會多收到一次終點值。例如 VCP 表情現在停在略小於目標的位置，補發後會到達目標。只在 `Behaviours.Timer` 的進度事件送出則都不受影響。取捨見[尚未決定](#尚未決定)。 |
+| `Stop(true)` 生效 | VCP `ChatRequest.cs:209`、Combat-Aesthetics `TimerEventHandler`。`Behaviours.Timer.Stop()` 沒有場景接線使用。 | 依上面的設計限制，兩處都不變。 |
+| 接續保留零頭 | 沒有。改用新入口的消費端才會改變。 | 不變。 |
+
+蹦火不受這三項影響：它的程式只用 `Stop(false)`，沒有訂閱 `Update`，也沒有在完成時接續下一輪。
 
 ### 程式接線（C#）
 
-在 Timer 的 `Completed` 回呼裡呼叫 `Repeater.TryResolve(out index)`。回傳 true 就 `Start()` 下一輪，`index` 是從 0 起算的第幾次；回傳 false 表示整段結束。每個序列開始前呼叫 `Reset()`。`TryResolve` 不觸發事件，適合執行期密集呼叫；需要事件時改用 `Resolve()`。VCP 的思考提示是已驗證的範例：[SequentialChatRequestData](file:///W:/UnityProject/Virtual-Chat-Partner/Assets/Scripts/Request/SequentialChatRequestData.cs)。
+在 Timer 的 `Completed` 回呼裡呼叫 `Repeater.TryResolve(out index)`。回傳 true 就 `Start()` 下一輪，`index` 是從 0 起算的第幾次；回傳 false 表示整段結束。每段開始前呼叫 `Reset()`。`TryResolve` 不觸發事件，適合執行期密集呼叫；需要事件時改用 `Resolve()`。VCP 的思考提示是已驗證的範例：[SequentialChatRequestData](file:///W:/UnityProject/Virtual-Chat-Partner/Assets/Scripts/Request/SequentialChatRequestData.cs)。
 
 ### 單次計時的執行資料
 
@@ -89,7 +185,7 @@ Timer 目前同時負責「計一輪時間」與「重複幾次」。重構後 T
 
 ### 退役後保持不變的部分
 
-只用單次計時的消費端靠這些名稱與行為運作，退役時不能動：
+只用單次計時的消費端靠這些名稱與行為運作，補正與退役時都不能動：
 
 - 序列化欄位名：Timer 的 `Delay`、`Duration`、`_tickMode`、`_useUnscaledTime`；`Behaviours.Timer` 的 `timer` 與 `_Completed`；`TimerEvent` 的 `_Completed` 與 `_Update`。
 - `_Completed` 的事件型別（帶一個 Timer 參數）與 `Behaviours.Timer` 的腳本 GUID。
@@ -97,6 +193,8 @@ Timer 目前同時負責「計一輪時間」與「重複幾次」。重構後 T
 - `Timer.ISource`、`Timer.Scaled`、`Timer.Unscaled`，以及 `Waiting()`、`Update`、`Completed`、`normalized`、`time`、`duration`、`delay`、`useUnscaledTime`、`IsCompleted`、`Tick()`。
 
 蹦火有三支 Editor 工具以字串讀取 `_Completed` 與 `timer.Duration`，並有多筆 Prefab 覆寫落在 `_Completed` 上，見[受影響的專案](#受影響的專案)。
+
+Driver 層同樣保留：`FrameStepResolver` 的 `fps`、各 Driver 的序列化欄位、`SetFrame(int)` 與 `SpriteFramePlayer.SetSprite(int)` 的方法簽章，以及不接 Timer 時的自動循環。
 
 ### 退役時移除的部分
 
@@ -143,6 +241,18 @@ KFC 的 `Assets/Editor/Inspector/RouteTracerEditor.cs:28-33` 有一段註解掉�
 
 HealthAI 與 `W:/UnityProject` 下其餘專案沒有引用 Yu5h1Lib 套件。
 
+### 使用 Driver 的資產
+
+2026-12-30 以腳本 GUID 搜尋。這些資產都是沒有終點的循環，沿用 fps，不需要改接。Driver 改為收時間或進度後，要核對它們的播放速度與順序不變。
+
+| 專案 | 使用點 |
+|---|---|
+| KFC | `SpriteFramePlayer`：`Assets/Resources/UI/Loading.prefab`（已遷移，6 FPS、非縮放時間）、測試場景 `Assets/Test/SpriteFramePlayback/Simple.unity`（2 處，另有 Editor 腳本 `KfcSpriteFrameSample`） |
+| 蹦火 | `TextureSheetDriver`：`5x5 24fps.asset`、`Sulfuric Fire Line_TextureSheet.asset`、測試場景 `SpringBoneTest.unity`。`TextureSequenceDriver`：`低密度.asset`、`高密度.asset`、測試場景 `boat fishing test.unity`（2 處）。`TextureScrollDriver`：`原版水管噴流.asset`。`MaterialController`：`pip.prefab`、`Fishing Hose.prefab`、`Sulfuric Fire Line.prefab`、`Torch Performance.prefab` 與上述測試場景。Editor 工具 `FishingBoatPrefabSetup.Migration` 以字串設定 `MaterialController` 的 `driver`。 |
+| 共用套件 | Unified-Solver 的測試場景 `test solver mesh.unity` |
+
+KFC 其餘 `DOSpriteAnimation` 的使用點與遷移條件在 [TweenBehaviour 遷移計畫 § Sprite 逐格播放遷移](TweenBehaviour-Migration-Plan.md#sprite-逐格播放遷移)。它們是循環播放或手動指定影格，不需要等 Timer 的修正。
+
 ## 專案改接方式
 
 ### 程式（C#）
@@ -165,11 +275,11 @@ HealthAI 與 `W:/UnityProject` 下其餘專案沒有引用 Yu5h1Lib 套件。
 | 舊資料 | 新資料 |
 |---|---|
 | `RepeatCount: 0` | 不動。 |
-| `RepeatCount: N` 或 `-1` | Timer 的 `RepeatCount` 改為 0。建立場景內嵌的 `RepeaterObject`，`count` 填原值。 |
-| （新增） | Timer 的 `_Completed` 加一筆呼叫 `RepeaterObject.Resolve()`；`RepeaterObject` 的 `_resolving` 加一筆呼叫 Timer 的啟動方法（`Behaviours.Timer.Start()`，或自訂元件的對應方法）。 |
-| `_Repeated` 上的呼叫 | 搬到 `RepeaterObject` 的 `_resolving`，呼叫次數與原本相同。每輪結束都要做的事（含最後一輪）改放 Timer 的 `_Completed`。一直重複時兩者沒有差別。 |
-| `_FinalRepetition` 上的呼叫 | 搬到 `RepeaterObject` 的 `_resolved`。 |
-| `_Completed` 上的呼叫（原意是整段結束才做） | 一直重複時原本就不會觸發，不動。有限次數見[已知限制](#已知限制)。 |
+| `RepeatCount: N` 或 `-1` | Timer 的 `RepeatCount` 改為 0。加上 Repeater，`count` 填原值。Prefab 與有限次數用[元件版](#元件版-repeater待新增)；一直循環的場景物件也可用內嵌的 `RepeaterObject`。下列事件兩者相同。 |
+| （新增） | Timer 的 `_Completed` 加一筆呼叫 Repeater 的 `Resolve()`；Repeater 的 `_resolving` 加一筆呼叫 Timer 的啟動方法（`Behaviours.Timer.Start()`，或自訂元件的對應方法）。 |
+| `_Repeated` 上的呼叫 | 搬到 Repeater 的 `_resolving`，呼叫次數與原本相同。每輪結束都要做的事（含最後一輪）改放 Timer 的 `_Completed`。一直重複時兩者沒有差別。 |
+| `_FinalRepetition` 上的呼叫 | 搬到 Repeater 的 `_resolved`。 |
+| `_Completed` 上的呼叫（原意是整段結束才做） | 一直重複時原本就不會觸發，不動。有限次數搬到元件版 Repeater 的「全部播完」事件。 |
 
 資料由 Unity 改寫：在 Inspector 手動改，或寫可重跑的 Editor 腳本（先列出變更、再套用），做法見 [Unity agent 操作](../.agents/skills/unity-agent-operations/SKILL.md)。不直接編輯場景文字檔：KFC `b8637af` 改接 A005 時把元件的文字插進另一個物件中間，場景結構損壞，到 2026-12-26 才發現並修復（KFC `a492abb`）。
 
@@ -183,19 +293,20 @@ HealthAI 與 `W:/UnityProject` 下其餘專案沒有引用 Yu5h1Lib 套件。
 | `IsCompleted` | 所有重複結束才為 true。 | 每輪結束時為 true，再啟動後回到 false。 |
 | 完成事件 | 整段結束觸發一次。 | 每輪結束都觸發。 |
 
-### 已知限制
+### 資產版的限制
 
-有限次數的重複在純場景接線下有兩件事做不到，用程式接線則沒有這個問題：
+有限次數的重複若用 `RepeaterObject` 純場景接線，沒有「全部播完」的事件，重新啟用時也不會重置次數。這兩種需求改用[元件版 Repeater](#元件版-repeater待新增)；元件版完成前以程式接線處理，如 KFC 的 `TentacleTrap` 在自己的 `OnEnable` 裡重置。
 
-- 沒有「整段結束才觸發一次」的事件。完成事件每輪都觸發，最後一輪的 `Resolve()` 不計次，也不發通知。
-- `Behaviours.Timer` 重新啟用時不會重置 `RepeaterObject`，次數會接著算。KFC 的 `TentacleTrap` 是在自己的 `OnEnable` 裡重置。
-
-目前正式內容沒有這種用法：實際的重複都是一直重複，有限次數只出現在 MotionGen 的測試場景。出現實際需要時再補。
+目前正式內容的重複都是一直循環，有限次數只出現在 MotionGen 的測試場景。
 
 ## 決策理由與替代方案
 
 - **Timer 不繼承 `Resolver<T>`。** 繼承後序列化事件名會變成 `resolved`，與 Timer 既有的 `completed` 語意衝突。Timer 是 Repeater 的使用者，兩者各自獨立。
 - **次數的定義沿用舊值。** `Repeater.count` 接在「完成後再啟動」的位置時，就是可再啟動的次數，與 `RepeatCount` 相同，資料可以直接搬。[KFC 計時與 Tween 接線](Tween-Unity-Validation.md#kfc-計時與-tween-接線) 以 `count = 2` 驗證共跑三輪。
+- **播放次數與結束通知不加在 `SpriteFramePlayer` 上。** 使用者要把時間交給同一種元件控制，讓各元件各司其職（2026-12-30）。次數與循環歸 Repeater，結束歸 Timer；加在播放元件上，每種 Driver 都得重做一次。
+- **Driver 不直接引用 Timer。** 直接引用寫起來較短，但連續捲動、手動指定影格與補間都沒有 Timer 可引用，共用的 Driver 資產也無法保存單一實例的計時狀態。
+- **秒數與 fps 不同時生效。** 兩者都能決定速度，同時使用會讓圖片與計時的結束時間對不上，因此有 Timer 時只看秒數。
+- **新增元件版，不改資產版的共用行為。** 資產共用是既定設計，已有場景在用；每個實例各自計數是另一種需求。
 - **`_resolving` 與 `_resolved` 在最後一次計次時都會觸發。** 這是 Resolver 的既定行為（2026-06-12 定案），重新開始靠 `Reset()`。
 - **舊序列化資料用改接處理，不留相容欄位。** 盤點後仍帶重複設定的資料只有兩處（VCP、MotionGen 各一），逐一改接比在 Core 留一份隱藏欄位單純。
 - **內建重複保留到消費端都改接並驗收。** 退役前確認 C# 呼叫、Scene、Prefab、實例覆寫與 UnityEvent 都沒有殘留。
@@ -217,6 +328,20 @@ HealthAI 與 `W:/UnityProject` 下其餘專案沒有引用 Yu5h1Lib 套件。
 | VCP `sequential` 請求的思考提示 | 2026-11-17：每秒計次並保留原顯示條件，請求結束後停止，下一次請求從零開始。[驗證紀錄](file:///W:/UnityProject/Virtual-Chat-Partner/Documentation/ThinkingTimer-Validation.md) |
 | 三輪與事件順序、舊 `Wait` 的隔離 | 2026-11-17：[KFC 計時與 Tween 接線](Tween-Unity-Validation.md#kfc-計時與-tween-接線)。MotionGen 另以隔離驗證確認三輪、事件順序與舊 `Wait` 的隔離，原場景接線未改。 |
 
+### 進度、元件版 Repeater 與 Driver
+
+| 項目 | 通過條件 |
+|---|---|
+| 播一次 | 一組逐格圖片依序各顯示一次，最後一格有顯示，結束事件在其後觸發一次。單格時間比一次更新還短時，最後一格仍有顯示。 |
+| 播 N 次 | `count` = 2 時共播三輪，「全部播完」在第三輪結束時觸發一次。`count` = 0 時首輪結束就觸發。 |
+| 一直循環 | 持續播放，不觸發「全部播完」。 |
+| 多個實例 | 同一個 Prefab 的兩個實例先後啟動，次數互不影響。 |
+| 重新啟用 | 播到一半停用再啟用，計時與次數都從頭開始。 |
+| 接續的準確度 | 短輪長連續接續多輪，總時間與「輪長 × 輪數」的差距不隨輪數增加。 |
+| `Stop(true)` | 兩種計時模式都在下一次 `Tick()` 完成並通知一次。`Stop(false)` 不通知。 |
+| 單次消費端 | [受影響的使用點](#timer-要補的地方)行為與修正前相同。VCP 請求結束時思考提示不多跳一次。 |
+| 既有 Driver 資產 | [使用 Driver 的資產](#使用-driver-的資產)的播放速度與影格順序不變。 |
+
 ### 退役
 
 1. 重新盤點：各專案的程式沒有讀寫[退役時移除的部分](#退役時移除的部分)，序列化資料沒有非 0 的 `RepeatCount`，`_Repeated` 與 `_FinalRepetition` 沒有接線。
@@ -226,4 +351,9 @@ HealthAI 與 `W:/UnityProject` 下其餘專案沒有引用 Yu5h1Lib 套件。
 
 ## 尚未決定
 
-無。
+| 問題 | 選項與建議 |
+|---|---|
+| 元件版 Repeater 的型別名稱，以及是否抽出各種 Resolver 共用的元件基底 | 名稱建議 `Yu5h1Lib.Behaviours.Repeater`，與 `Behaviours.Timer` 成對。基底建議先不抽：其他 Resolver 目前沒有元件版的需求。庫內另有 `ParameterBehaviour<T>` 的泛型基底先例。 |
+| 進度 1 由哪一層送出 | 建議只由 `Behaviours.Timer` 的進度事件送出，不動 Core 的 `Update`，既有訂閱端完全不變。另一個選項是由 Core 補發，用程式接線的消費端也直接受惠，但 VCP 表情、KFC 特效與 `RouteTracer` 的終點值會改變。 |
+| 時間與進度傳給材質 Driver 的形式 | 沒有終點的循環要由誰提供時間、`MaterialController` 如何得知改由 Timer 供應進度。建議由 `MaterialController` 提供時間，Driver 只收數值。 |
+| 停頓很久後，接續要不要補跑錯過的輪數 | 例如切到背景一分鐘再回來。建議不補跑，只保留不足一輪的零頭，避免完成事件連續觸發。 |

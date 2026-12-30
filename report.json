@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-12-29T09:32:46.553021+00:00",
+  "updated_at": "2026-12-30T15:46:20.170351+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -3472,9 +3472,9 @@
     },
     {
       "id": "timer-refactor",
-      "title": "Timer 重構：單次計時，重複交給 Repeater",
+      "title": "Timer 重構：計時、重複與套用各司其職",
       "status": "in_progress",
-      "summary": "方向已定案：Timer 只做單次計時，重複次數交給 Repeater。KFC A005 與 VCP 思考提示已改接並驗證；VCP 還有一個場景物件與一行程式待改接，完成後才能退役 Core 的內建重複。",
+      "summary": "分工已定案：Timer 跑一輪並給出進度，次數與循環交給 Repeater，Driver 只收進度或影格。KFC A005 與 VCP 思考提示已改接並驗證。待做的有 Timer 的進度輸出與三項修正、元件版 Repeater、Driver 收進度，以及 VCP 剩餘改接後退役內建重複。",
       "goal_ref": {
         "document": "Documentation/Timer_Refactor.md#問題與目標"
       },
@@ -3566,6 +3566,93 @@
               "event": "created",
               "actor": "claude",
               "at": "2026-12-27T07:13:59.350347+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "timer-progress-output",
+          "title": "Behaviours.Timer 送出進度 0 到 1，結束前必定送到 1 [Timer 要補的地方](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#timer-要補的地方)",
+          "status": "planned",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-30T15:46:20.170351+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "timer-core-fixes",
+          "title": "修正 Core Timer：Stop(true) 會在下一次更新完成、接續下一輪時保留零頭（改 Core 前先取得使用者授權） [Timer 要補的地方](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#timer-要補的地方)",
+          "status": "planned",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-30T15:46:20.170351+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "repeater-component",
+          "title": "新增元件版 Repeater：每個實例各自計次、重新啟用時重置、全部播完通知一次 [元件版 Repeater](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#元件版-repeater待新增)",
+          "status": "planned",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-30T15:46:20.170351+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "driver-progress-input",
+          "title": "影格換算與 Driver 改收進度或時間，既有循環資產的速度與順序不變 [Driver 與影格換算](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#driver-與影格換算)",
+          "status": "planned",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-30T15:46:20.170351+00:00",
+              "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
+            }
+          ]
+        },
+        {
+          "id": "frame-playback-assembly",
+          "title": "用 Timer、Repeater 與 Driver 組出播一次、N 次與循環並驗收 [驗收](/document/?scope=unity-extension&path=Documentation%2FTimer_Refactor.md#進度元件版-repeater-與-driver)",
+          "status": "planned",
+          "waits_for": [
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "timer-progress-output"
+            },
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "timer-core-fixes"
+            },
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "repeater-component"
+            },
+            {
+              "scope_id": "unity-extension",
+              "task_id": "timer-refactor",
+              "item_id": "driver-progress-input"
+            }
+          ],
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-30T15:46:20.170351+00:00",
               "session_id": "3496941b-d6d3-44d7-ba7f-e18d1c7ed6ec"
             }
           ]
