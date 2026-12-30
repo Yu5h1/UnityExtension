@@ -13,6 +13,8 @@ namespace Yu5h1Lib
         [SerializeField] private FrameStepResolver frameStep = new FrameStepResolver();
         [SerializeField] private bool playOnEnable = true;
         [SerializeField] private bool useUnscaledTime;
+        [Tooltip("Remaps the received progress before it picks a frame. The straight line gives every frame the same share of a round.")]
+        [SerializeField] private AnimationCurve progressCurve = AnimationCurve.Linear(0f, 0f, 1f, 1f);
 
         private Image image;
         private SpriteRenderer spriteRenderer;
@@ -77,11 +79,11 @@ namespace Yu5h1Lib
                 spriteRenderer.sprite = sprites[index];
         }
 
-        /// <summary>Displays the frame for progress from 0 to 1 and leaves timing to the caller.</summary>
+        /// <summary>Displays the frame for progress from 0 to 1, remapped by the progress curve, and leaves timing to the caller.</summary>
         public void SetProgress(float progress)
         {
             IsPlaying = false;
-            SetFrame(FrameStepResolver.ResolveProgress(sprites?.Length ?? 0, progress));
+            SetFrame(FrameStepResolver.ResolveProgress(sprites?.Length ?? 0, progressCurve.Evaluate(Mathf.Clamp01(progress))));
         }
 
         /// <summary>Preserves the Sprite selection entry point used by scene events.</summary>
