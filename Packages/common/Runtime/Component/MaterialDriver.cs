@@ -40,8 +40,5 @@ namespace Yu5h1Lib
 
         /// <summary>Apply this driver's logic to every material in <paramref name="materials"/> at <paramref name="time"/> seconds.</summary>
         public abstract void Drive(IReadOnlyList<Material> materials, float time);
-
-        /// <summary>Drives at the current time of the shared scaled clock.</summary>
-        public void Drive(IReadOnlyList<Material> materials) => Drive(materials, Timer.Scaled.time);
     }
 }
