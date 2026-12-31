@@ -3,7 +3,7 @@
   "report_id": "unity-extension-progress",
   "scope_id": "unity-extension",
   "title": "UnityExtension 開發進度",
-  "updated_at": "2026-12-30T17:43:53.120614+00:00",
+  "updated_at": "2026-12-31T05:48:45.761564+00:00",
   "tasks": [
     {
       "id": "ux-button-adoption",
@@ -536,6 +536,34 @@
           "id": "item-data-architecture-todo-3",
           "title": "釐清 ParameterObject 與 EventSignal 的現行整合邊界",
           "priority": 4
+        },
+        {
+          "id": "issue-optional-drawer-multi-edit",
+          "priority": 2,
+          "title": "問題：一次選取多個物件時，光是顯示 Inspector 就可能把每個物件的 Optional<> 勾選狀態改成和第一個相同。OptionalDrawer.OnGUI 每次繪製都寫回 enabled，沒有先檢查使用者有沒有按（讀程式得出，未在 Inspector 實測）。Combat-Aesthetics 的 AttributeEntry 有 7 個欄位使用它。修法：只在按下時寫入，狀態不同時用 EditorGUI.showMixedValue，單選的外觀與行為不變",
+          "status": "planned",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-31T05:48:45.761564+00:00",
+              "session": "Combat-Aesthetics 主 session"
+            }
+          ]
+        },
+        {
+          "id": "issue-inline-drawer-drops-label",
+          "priority": 2,
+          "title": "問題：[Inline] 欄位放入資產後，呼叫端指定的標籤被丟掉，改顯示欄位自己的名稱，例如應顯示 Source 卻顯示 Attribute。Unity/Core 的 InlineAttributeDrawer 呼叫 DrawInline 時沒有傳 label（讀程式得出，未在 Inspector 實測）。要不要改使用者還沒決定。修法：DrawInline 加選填的 label，沒有傳時維持現狀",
+          "status": "planned",
+          "activity": [
+            {
+              "event": "created",
+              "actor": "claude",
+              "at": "2026-12-31T05:48:45.761564+00:00",
+              "session": "Combat-Aesthetics 主 session"
+            }
+          ]
         }
       ]
     },

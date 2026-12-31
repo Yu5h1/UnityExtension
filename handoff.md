@@ -16,7 +16,9 @@ The root `plan.md` should stay concise and solution-level. Detailed architecture
 
 ## Scope
 
-Primary location: `C:\Users\Yu5h1\Dev\VSProjects\Yu5h1Lib\Unity\UnityExtension`
+- **This repository is public on GitHub** (checked 2026-12-31), while `Combat-Aesthetics` and `Combat-Aesthetics-Samples` are private. A push publishes: look for credentials, personal data and third-party assets in the outgoing commits first.
+
+Primary location: `C:\Users\Yu5h1\Dev\Yu5h1Lib\Unity\UnityExtension`
 
 UnityExtension owns reusable Unity-facing packages and workflows. Application projects such as CombatAesthetic should be used to discover and validate reusable capabilities, not to own the shared architecture.
 
