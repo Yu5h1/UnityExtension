@@ -40,7 +40,7 @@ runner.Tick(scaledDelta, unscaledDelta);
 
 ### 實作與依賴
 
-本輪以 UnityExtension `348f38759d65076f8f559a7363ef2802556d9827` 為基底。Play Mode 使用下列工作目錄來源的隔離副本。
+UnityExtension 實作與清單提交為 `b7cd5f81883d7babf5494d93973dbd2aae68a5a3`。Play Mode 在提交前以 `348f38759d65076f8f559a7363ef2802556d9827` 為基底，使用工作目錄的隔離副本。提交後從 Git 讀回下列四份檔案，與隔離宿主逐位元組比對一致。三份 C# 來源的 SHA-256 也與實載組件對應的 PDB 相符。
 
 | 檔案 | SHA-256 |
 |---|---|
@@ -145,6 +145,6 @@ Unity `6000.7.1f1 (d6f3d73be958)`，WindowsEditor PlayMode。啟動一次，26 �
 
 | 規格 | 來源 | 實作 | 清單 | 執行範圍 |
 |---|---|---|---|---|
-| Tween 1.0.0 | `3b666e4` | `348f387` 工作目錄 | `cecf241` 的原條件 | WindowsEditor 純量單週期 11/11 情境與資源回呼 |
+| Tween 1.0.0 | 規格 `3b666e4`，輸入 `ddc7ecf` | `b7cd5f8` | `b7cd5f8`，沿用 `cecf241` 的原條件 | WindowsEditor 純量單週期 11/11 情境與資源回呼 |
 
-本輪工作目錄在上述宿主通過目標 1 的共用案例及持久資源檢查。非純量、多週期、元件遷移、PrimeTween、Player 與實機皆未驗。本輪沒有在提交後的乾淨檢出重跑 Unity。雙 runner 結論由 Motion 依兩端證據核對。
+上述宿主通過目標 1 的共用案例及持久資源檢查。本輪未在提交後的乾淨檢出重跑 Unity。非純量、多週期、元件遷移、PrimeTween、Player 與實機皆未驗。雙 runner 結論由 Motion 依兩端證據核對。
