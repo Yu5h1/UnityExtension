@@ -14,12 +14,14 @@ Current round: `../../Motion/Documentation/ModuleSpec/Tween.md#goal`.
       - Action: 在依 Unity 操作規範準備的測試宿主，記錄解析的套件路徑與 assembly；透過 Core 公開入口建立純量 handle、Play、顯式推進、Stop，保留編譯與執行輸出。
       - Expect: 實際載入的契約可建立與操作，未重定義 Core 型別；本檢查只證明接入，不代替 DOTween 的完整共享案例重播。
 
-- [ ] **2. 獨立驗收**
+- [x] **2. 獨立驗收**
   Outcome: 獨立驗收者確認 Unity 接入的是正確 Core 交付。
   Checks:
-    - [ ] **驗收條件未被改動** `[acceptance]`
+    - [x] **驗收條件未被改動** `[acceptance]`
       - Action: 比對本檔建立提交或最新標有「條件修訂」的提交與目前 git diff，核對所有 acceptance 條件。
       - Expect: 驗收條件未被執行者修改以配合實作結果。
-    - [ ] **實際載入與來源可追溯** `[acceptance]`
+      - Recorded: codex:01a2d20e-2ea4-7fe1-be73-6b3ccf81906d; at=2027-01-01T16:23:30Z; fp=5f5ff5b3d582
+    - [x] **實際載入與來源可追溯** `[acceptance]`
       - Action: 依 ../../Motion/Documentation/ModuleSpec/Tween.md §Goal、§Contract 與 Documentation/Requirements.DotNet.md 的 UNITYEXTENSION-DOTNET-1，核對來源、建置產物及宿主執行證據。
       - Expect: Unity 透過 DotNet 共用契約實際操作純量 handle；來源提交、DLL 與宿主一致，沒有以 DotNet 測試結果推定 Unity 接入成功。
+      - Recorded: codex:01a2d20e-2ea4-7fe1-be73-6b3ccf81906d; at=2027-01-01T16:23:30Z; fp=89a343705e1f

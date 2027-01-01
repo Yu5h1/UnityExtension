@@ -21,6 +21,8 @@ Unity 補間與動畫
 
 本機原始紀錄為 `bin/Validation/MotionTweenCommit/Release/Logs/20261117-023158-PlayMode.log`。正式驗收項目見 [Core 接入清單](../checklists/item-motion-system-todo-1.checklist)。DOTween runner 的共享案例另由 [DOTween 重播清單](../checklists/item-motion-system-todo-3.checklist) 驗收。
 
+2027-01-01（UTC）獨立覆核上述建置。從清單建立提交 `3c689dd` 比對，兩條驗收條件相同。`CoreBuild/obj` 的 PDB 識別碼與 DLL 相符，含 DotNet `f93de8d` 這三份來源的 SHA-256。該 DLL、`0705518` 的套件、隔離宿主 `LocalPackages/Core/Runtime` 的副本及 Play Mode 日誌的載入雜湊一致。`Assets/Editor/TweenFadePlayModeProbe.cs` 在進入 Play Mode 後核對三個型別來自同一組件、執行上述公開操作，日誌以 `TWEEN FADE PROBE PASS` 確認。此次覆核沿用原始執行證據，未啟動 Unity。後續 DLL 的驗證另見 [DOTween 實作紀錄](../Packages/Plugins/DOTween/Documentation/Motion/Tween.md)。
+
 ## KFC 逐格播放樣本
 
 UnityExtension `953c149` 交付 `FrameStepResolver` 的經過時間入口、`MaterialController.SetFrame(int)` 與兩個材質 driver，以及 Animation 的 `SpriteFramePlayer`。驗證使用 KFC 的 Unity `6000.6.0f1` batch mode，在 `Assets/Test/SpriteFramePlayback/Simple.unity` 進入 Play Mode。樣本以合成影格驗證共用元件，正式場景、Prefab 與舊接線的驗收條件見 [遷移計畫](TweenBehaviour-Migration-Plan.md#kfc-消費端與驗收條件)。
