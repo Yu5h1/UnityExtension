@@ -95,7 +95,7 @@ UnityExtension 實作與清單提交為 `b7cd5f81883d7babf5494d93973dbd2aae68a5a
 
 #### 選取本輪的 Motion 輸入
 
-實測時 `YU5H1_MOTION_ROOT` 指向當時的 Motion 工作目錄。重播時從 UnityExtension 根目錄執行下列 PowerShell，將同一提交的五份檔案匯出到新目錄。這樣即使後續修訂只更新目標狀態，仍能重播原版，且不必切換 Motion 的分支。
+實測時 `YU5H1_MOTION_ROOT` 指向當時的 Motion 工作目錄。重播時從 UnityExtension 根目錄執行下列 PowerShell，將同一提交的五份檔案匯出到新目錄，無須切換 Motion 分支。`-c core.autocrlf=false` 只對這次匯出生效，避免 Git 將 `Tween.md`、`tween_control.json` 和 `easing.json` 的 LF 轉為 CRLF，導致 SHA-256 與 manifest 不符。
 
 ```powershell
 $revision = 'ddc7ecf5a74660d99df09573edfb390078a762cc'
@@ -107,13 +107,13 @@ $inputs = @(
     'tests/fixtures/tween_control.json'
     'tests/fixtures/easing.json'
 )
-git -C ../../Motion archive --format=zip "--output=$source.zip" $revision -- @inputs
+git -C ../../Motion -c core.autocrlf=false archive --format=zip "--output=$source.zip" $revision -- @inputs
 if ($LASTEXITCODE) { throw 'Motion snapshot export failed' }
 Expand-Archive -LiteralPath "$source.zip" -DestinationPath $source -ErrorAction Stop
 $env:YU5H1_MOTION_ROOT = $source
 ```
 
-核對輸出目錄中的 manifest 與上列雜湊。若檔案不符，重新選取原提交，保留測試的版本、雜湊、預期值和容差。
+確認匯出的 manifest 符合[可追溯輸入](#可追溯輸入)所列的 LF 版 SHA-256（`915a8a50…`），再依 manifest 的 `files` 核對兩份規格和兩份案例。若雜湊不符，先檢查匯出指令的換行選項和來源提交，保留測試的版本、雜湊、預期值和容差。
 
 #### 在隔離宿主重播
 
