@@ -269,8 +269,6 @@ UnityExtension owns reusable Unity-facing packages and workflows. Application pr
 
 ## Open decisions
 
-- [鏡頭風格與切換 — 尚未決定](Documentation/鏡頭風格與切換.md#尚未決定)（Task ID `camera-styles`）：玩家能不能在遊玩中切到側面 2D；Combat-Aesthetics 何時改接共用的導播。步驟 1（Unity2DActionGame 接上共用鏡頭）不受影響。
-
 - [GPU 粒子物理的待決事項](../../Motion/Documentation/GpuPhysicsMigrationPlan.md#尚未決定)由 Motion 遷移計畫統一記錄。
 
 - [Unity 執行時快捷鍵 — 尚未決定](Documentation/RuntimeShortcutsPlan.md#尚未決定)。待 ScrollView 與雙 UI 驗證完成後選擇 VCP 試遷移指令。後續從 `unity-runtime-shortcuts` 任務卡接續。
@@ -302,6 +300,8 @@ UnityExtension owns reusable Unity-facing packages and workflows. Application pr
 - [跨平台 UI 一致性 — 尚未決定](Documentation/跨平台UI一致性.md#尚未決定) also holds the follow-ups of the foundation decisions: a unified Yu5h1Lib UX spec source for Web and .NET, and the tween shell's name (Motion decides under MOTION-3).
 
 ## Ruled-out directions
+
+- A shared camera director with registered camera styles (2027-01-02, `camera-controller`): the user decided that the shared camera is only a shell. Each application builds its own views and switching and documents them in its own package; see [the division](Documentation/Camera-Controller-Refactor.md#系統階層與關係).
 
 - A position-free identity for inline ScriptableObjects held by listener arguments (2026-10-24, `agent-data-translator` problem item `problem-inline-index-identity`): the translator names such an object by its holder's field path, which contains the listener's array index, so removing an earlier listener changes it. Kept as is: Unity itself identifies a listener only by that index (`m_Calls.Array.data[i]`), the export identifies the calls the same way, and an agent editing the export already renumbers the calls in the same pass ([改輸出的測試](Documentation/資料驅動的Agent翻譯器.md#結果2026-10-24), edit 7). There is no stable per-element ID in Unity's data to use instead.
 
