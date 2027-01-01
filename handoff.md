@@ -269,6 +269,8 @@ UnityExtension owns reusable Unity-facing packages and workflows. Application pr
 
 ## Open decisions
 
+- [鏡頭風格與切換 — 尚未決定](Documentation/鏡頭風格與切換.md#尚未決定)（Task ID `camera-styles`）：玩家能不能在遊玩中切到側面 2D；Combat-Aesthetics 何時改接共用的導播。步驟 1（Unity2DActionGame 接上共用鏡頭）不受影響。
+
 - [GPU 粒子物理的待決事項](../../Motion/Documentation/GpuPhysicsMigrationPlan.md#尚未決定)由 Motion 遷移計畫統一記錄。
 
 - [Unity 執行時快捷鍵 — 尚未決定](Documentation/RuntimeShortcutsPlan.md#尚未決定)。待 ScrollView 與雙 UI 驗證完成後選擇 VCP 試遷移指令。後續從 `unity-runtime-shortcuts` 任務卡接續。
